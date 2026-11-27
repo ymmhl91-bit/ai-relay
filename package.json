@@ -1,0 +1,35 @@
+{
+  "name": "one-api-workers",
+  "workspaces": [
+    "frontend"
+  ],
+  "scripts": {
+    "dev": "concurrently --kill-others-on-fail -n web,worker -c cyan,green \"bun run dev:web\" \"bun run dev:worker\"",
+    "dev:web": "bun run --filter frontend dev",
+    "dev:worker": "wrangler dev --config wrangler.local.jsonc --local --host localhost",
+    "typecheck:worker": "tsc --noEmit",
+    "typecheck": "bun run typecheck:worker && bun run --filter frontend typecheck",
+    "build": "bun run typecheck:worker && bun run --filter frontend build",
+    "deploy": "bun run build && wrangler deploy --config wrangler.jsonc",
+    "cf-typegen": "wrangler types --config wrangler.jsonc --include-env=false"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Tokinx/one-api-workers.git"
+  },
+  "homepage": "https://github.com/Tokinx/one-api-workers",
+  "bugs": {
+    "url": "https://github.com/Tokinx/one-api-workers/issues"
+  },
+  "dependencies": {
+    "chanfana": "^3.6.0",
+    "hono": "^4.13.18",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.5",
+    "typescript": "^6.0.3",
+    "wrangler": "^4.162.0"
+  },
+  "packageManager": "bun@1.4.0"
+}

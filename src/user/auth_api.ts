@@ -25,12 +25,18 @@ const MAX_EMAIL_LENGTH = 254;
 /**
  * 新用户默认额度（原始计费单位）
  *
- * 换算：花费 = token 数 × 单价 × BILLING_RAW_SCALE / LEGACY_BILLING_SCALE
+ * 换算：花费 = token 数 × 单价 × (BILLING_RAW_SCALE / LEGACY_BILLING_SCALE)
  * 即 token 数 × 单价 × 1000。
- * 若定价 input/output 都设 1，则 1_000_000_000 对应 100 万 token。
+ * 定价按「每 M token 的人民币 × 1000」写入原始单位，例如 0.18 元/M → 180。
+ *
+ * 当前取值 5_000_000_000 对应 5 元额度：
+ *   - 全输入（sol 0.18 元/M）：约 27,777,777 token
+ *   - 全输出（sol 4 元/M）：约 1,250,000 token
+ *   - 输入输出 9:1 混合：约 2,000,000 token
+ *
  * 0 表示完全不能用，-1 表示无限（见 ApiTokenData.total_quota 的约定）。
  */
-const DEFAULT_NEW_USER_QUOTA = 1_000_000_000;
+export const DEFAULT_NEW_USER_QUOTA = 5_000_000_000;
 
 // 对外返回的用户对象：绝不包含 password_hash
 const toPublicUser = (user: UserRow) => {
@@ -136,11 +142,11 @@ export const registerEndpoint = async (c: Context<HonoCustomType>) => {
                 `INSERT INTO users (
                     id, email, display_name, password_hash, role, status, quota_total, invite_code
                  )
-                 SELECT ?1, ?2, ?3, ?4, 'user', 'active', ${DEFAULT_NEW_USER_QUOTA}, ?5
+                 SELECT ?1, ?2, ?3, ?4, 'user', 'active', ?6, ?5
                  WHERE EXISTS (
                      SELECT 1 FROM invite_code WHERE code = ?5 AND ${inviteGuard}
                  )`
-            ).bind(userId, email, displayName, passwordHash, inviteCode),
+            ).bind(userId, email, displayName, passwordHash, inviteCode, DEFAULT_NEW_USER_QUOTA),
             c.env.DB.prepare(
                 `UPDATE invite_code
                  SET used_count = used_count + 1, updated_at = datetime('now')
@@ -165,7 +171,7 @@ export const registerEndpoint = async (c: Context<HonoCustomType>) => {
             id: userId,
             email,
             displayName,
-            quotaTotal: 0,
+            quotaTotal: DEFAULT_NEW_USER_QUOTA,
         },
     });
 };

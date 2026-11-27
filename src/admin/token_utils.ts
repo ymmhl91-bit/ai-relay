@@ -32,6 +32,32 @@ const calculateFixedCostRaw = (value: unknown): number => {
     return calculateRequestCostRaw(value || 0);
 };
 
+/**
+ * 解析出用于计费的缓存单价。
+ *
+ * 上游只给一个 cached_tokens，不区分写入/读取，无法拆分。
+ * 采用折中策略：(写价 + 读价) / 2 × 0.7，在“不亏太多”与“不对朋友太狠”之间取平衡。
+ * 兼容旧配置：只有 cache 时，它同时充当 write 和 read，公式退化为 cache × 0.7。
+ *
+ * 换算参考（元/M token）：
+ *   sol  写 1   读 0.08 → (1+0.08)/2×0.7 = 0.378 元/M → 378 原始单位
+ *   astra 写 4  读 0.18 → (4+0.18)/2×0.7 = 1.463 元/M → 1463 原始单位
+ */
+const resolveCacheRate = (pricing: Partial<ModelPricing>): number | undefined => {
+    const legacy = typeof pricing.cache === "number" && pricing.cache > 0 ? pricing.cache : undefined;
+    const write = typeof pricing.cache_write === "number" && pricing.cache_write > 0 ? pricing.cache_write : legacy;
+    const read = typeof pricing.cache_read === "number" && pricing.cache_read > 0 ? pricing.cache_read : legacy;
+
+    if (write === undefined && read === undefined) {
+        return undefined;
+    }
+
+    const avg = ((write ?? read ?? 0) + (read ?? write ?? 0)) / 2;
+    const blended = avg * 0.7;
+
+    return blended > 0 ? blended : undefined;
+};
+
 const normalizeTokenQuota = (value: unknown): number => {
     if (typeof value === "number" && Number.isFinite(value)) {
         const normalizedValue = Math.round(value);
@@ -77,7 +103,9 @@ const pricingRequiresQuota = (pricing: ModelPricing | null): boolean => {
     return hasPositivePricingValue(pricing.request)
         || hasPositivePricingValue(pricing.input)
         || hasPositivePricingValue(pricing.output)
-        || hasPositivePricingValue(pricing.cache);
+        || hasPositivePricingValue(pricing.cache)
+        || hasPositivePricingValue(pricing.cache_write)
+        || hasPositivePricingValue(pricing.cache_read);
 };
 
 // 从定价映射中查找模型定价，键名匹配大小写不敏感
@@ -238,8 +266,9 @@ export const TokenUtils = {
             : 0;
 
         let cacheCost = 0;
-        if (hasTokens && usage.cached_tokens && usage.cached_tokens > 0 && pricing.cache) {
-            cacheCost = calculateTokenRateCostRaw(usage.cached_tokens, pricing.cache);
+        const cacheRate = resolveCacheRate(pricing);
+        if (hasTokens && usage.cached_tokens && usage.cached_tokens > 0 && cacheRate) {
+            cacheCost = calculateTokenRateCostRaw(usage.cached_tokens, cacheRate);
         }
 
         return {

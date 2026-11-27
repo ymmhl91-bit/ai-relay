@@ -12,6 +12,8 @@ const pricingModelSchema = z.object({
     input: z.number().optional(),
     output: z.number().optional(),
     cache: z.number().optional(),
+    cache_write: z.number().optional(),
+    cache_read: z.number().optional(),
     request: z.number().optional(),
 });
 
@@ -51,8 +53,20 @@ const sanitizePricingConfig = (
         const output = toPositiveNumber(pricing.output);
         const cache = toPositiveNumber(pricing.cache);
         const request = toPositiveNumber(pricing.request);
+
+        // 缓存双价格：上游 usage 只有一个 cached_tokens，写入/读取无法区分，故允许各配一个单价
+        const rawCacheWrite = toPositiveNumber(pricing.cache_write);
+        const rawCacheRead = toPositiveNumber(pricing.cache_read);
+        // 兼容规则：新字段都没给但旧 cache 有值 → 自动充当写入与读取，老配置行为不变
+        const cacheWrite = rawCacheWrite ?? (rawCacheRead === undefined ? cache : undefined);
+        const cacheRead = rawCacheRead ?? (rawCacheWrite === undefined ? cache : undefined);
+
         const billingMode = normalizeBillingMode(pricing.billingMode);
-        const hasVisiblePricing = input !== undefined || output !== undefined || cache !== undefined;
+        const hasVisiblePricing = input !== undefined
+            || output !== undefined
+            || cache !== undefined
+            || cacheWrite !== undefined
+            || cacheRead !== undefined;
         const isRequestMode = billingMode === "request";
 
         // 旧版仅配置了 request 的场景，直接迁移为新版按次计费。
@@ -75,6 +89,13 @@ const sanitizePricingConfig = (
         }
         if (cache !== undefined) {
             normalizedPricing.cache = cache;
+        }
+        // 仅在明确有值时写入新字段，避免落库出现 undefined
+        if (cacheWrite !== undefined) {
+            normalizedPricing.cache_write = cacheWrite;
+        }
+        if (cacheRead !== undefined) {
+            normalizedPricing.cache_read = cacheRead;
         }
 
         // 只有旧版未声明 billingMode 的配置才保留 request，

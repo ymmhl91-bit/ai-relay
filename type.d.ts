@@ -120,7 +120,12 @@ type ModelPricing = {
     billingMode?: PricingBillingMode;
     input?: number;
     output?: number;
+    /** @deprecated 旧字段，等价于 cache_write 与 cache_read 同时取该值 */
     cache?: number;
+    /** 缓存写入单价（元/M token × 1000） */
+    cache_write?: number;
+    /** 缓存读取单价（元/M token × 1000） */
+    cache_read?: number;
     // 兼容旧版独立按次收费配置
     request?: number;
 }

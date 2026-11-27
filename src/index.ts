@@ -3,8 +3,9 @@ import { Hono } from 'hono'
 import { cors } from 'hono/cors';
 import { api as providerApi } from './providers'
 import { api as adminApi } from './admin'
+import { userApi } from './user/index';
 import { fromHono } from 'chanfana';
-import db from './db';
+import db, { ensureTokenOwnerColumn } from './db';
 import { getSystemConfig } from './system-config';
 import { resolveLanguage } from './i18n';
 
@@ -31,6 +32,22 @@ const API_DOC_ROUTE_PATHS = new Set([
     '/api/openapi.json',
 ])
 type AppContext = Context<HonoCustomType>
+
+// api_token.owner_user_id 是运行时补列。用 promise 缓存而不是布尔标记：
+// 同一 isolate 内并发请求会共享同一个进行中的补列任务，避免重复 ALTER 报错。
+let ownerColumnPromise: Promise<void> | null = null
+
+async function ensureOwnerColumnOnce(c: AppContext): Promise<void> {
+    if (!ownerColumnPromise) {
+        ownerColumnPromise = ensureTokenOwnerColumn(c).catch((error) => {
+            // 失败不缓存，下一个请求重试
+            ownerColumnPromise = null
+            throw error
+        })
+    }
+
+    await ownerColumnPromise
+}
 
 function isApiRequest(pathname: string): boolean {
     return pathname === '/api'
@@ -118,6 +135,25 @@ openapi.use('/api/admin/*', async (c, next) => {
     })(c, next);
 });
 
+// 用户接口带 Cookie 凭据：未配置来源时保持同源（不加 CORS 头即可），
+// 配置了来源则显式放行并允许凭据，与管理端策略保持一致。
+app.use('/api/user/*', async (c, next) => {
+    const userCorsOrigins = (c.env.ADMIN_CORS_ORIGINS || "")
+        .split(",")
+        .map((origin) => origin.trim())
+        .filter(Boolean);
+
+    if (userCorsOrigins.length === 0) {
+        await next();
+        return;
+    }
+
+    await cors({
+        origin: userCorsOrigins,
+        credentials: true,
+    })(c, next);
+});
+
 app.use('*', async (c, next) => {
     const lang = resolveLanguage(c)
     c.set('lang', lang)
@@ -129,6 +165,7 @@ app.use('*', async (c, next) => {
 
     if (API_DOC_ROUTE_PATHS.has(requestUrl.pathname)) {
         await db.ensureReady(c);
+        await ensureOwnerColumnOnce(c);
 
         const systemConfig = await getSystemConfig(c);
         if (!systemConfig.apiDocs.enabled) {
@@ -137,6 +174,10 @@ app.use('*', async (c, next) => {
     }
 
     if (isApiRequest(requestUrl.pathname)) {
+        // API 请求先保证 DB 就绪，再补齐 api_token.owner_user_id 列
+        await db.ensureReady(c)
+        await ensureOwnerColumnOnce(c)
+
         await next()
         return
     }
@@ -168,5 +209,6 @@ openapi.onError((err, c) => {
 
 openapi.route('/', providerApi)
 openapi.route('/', adminApi)
+app.route('/api/user', userApi)
 
 export default app

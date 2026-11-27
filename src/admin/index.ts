@@ -31,6 +31,11 @@ import {
     AnalyticsEventsEndpoint,
     UsageLogSearchEndpoint,
 } from "./analytics_api"
+import {
+    InviteListEndpoint,
+    InviteUpsertEndpoint,
+    InviteDeleteEndpoint,
+} from "./invite_api"
 import { getSystemConfig, isTelegramSecurityEnabled } from "../system-config"
 import { t } from "../i18n"
 import {
@@ -105,6 +110,11 @@ api.get("/api/admin/token", TokenListEndpoint)
 api.post("/api/admin/token/:key", TokenUpsertEndpoint)
 api.post("/api/admin/token/:key/reset", TokenResetUsageEndpoint)
 api.delete("/api/admin/token/:key", TokenDeleteEndpoint)
+
+// 邀请码管理路由
+api.get("/api/admin/invite", InviteListEndpoint)
+api.post("/api/admin/invite/:code", InviteUpsertEndpoint)
+api.delete("/api/admin/invite/:code", InviteDeleteEndpoint)
 
 // Pricing management routes
 api.get("/api/admin/pricing", PricingGetEndpoint)

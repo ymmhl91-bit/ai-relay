@@ -65,6 +65,37 @@ CREATE INDEX IF NOT EXISTS idx_admin_rate_limit_category_bucket
     ON admin_rate_limit (category, bucket_id);
 CREATE INDEX IF NOT EXISTS idx_admin_rate_limit_blocked_until
     ON admin_rate_limit (blocked_until);
+CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    email TEXT NOT NULL,
+    display_name TEXT NOT NULL DEFAULT '',
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'user',
+    status TEXT NOT NULL DEFAULT 'active',
+    quota_total INTEGER NOT NULL DEFAULT 0,
+    invite_code TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email);
+CREATE TABLE IF NOT EXISTS invite_code (
+    code TEXT PRIMARY KEY,
+    created_by TEXT NOT NULL DEFAULT 'system',
+    max_uses INTEGER NOT NULL DEFAULT 1,
+    used_count INTEGER NOT NULL DEFAULT 0,
+    expires_at TEXT,
+    note TEXT NOT NULL DEFAULT '',
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS user_session (
+    token_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_user_session_user ON user_session(user_id);
 `
 
 let dbReadyPromise: Promise<void> | null = null;
@@ -266,6 +297,31 @@ const migrateApiTokenUsagePrecision = async (c: Context<HonoCustomType>) => {
         await releaseMigrationLock(c);
     }
 };
+
+// api_token.owner_user_id 是运行时补列：D1 重复执行 ALTER TABLE ADD COLUMN 会报错，
+// 因此必须先用 PRAGMA 检查列是否存在。老数据的归属统一视为 'system'。
+export async function ensureTokenOwnerColumn(c: Context<HonoCustomType>): Promise<void> {
+    try {
+        const tableInfo = await c.env.DB.prepare(
+            `PRAGMA table_info(api_token)`
+        ).all<TableInfoRow>();
+
+        const hasOwnerColumn = (tableInfo.results || []).some(
+            (column) => column.name === "owner_user_id"
+        );
+
+        if (hasOwnerColumn) {
+            return;
+        }
+
+        await c.env.DB.prepare(
+            `ALTER TABLE api_token ADD COLUMN owner_user_id TEXT NOT NULL DEFAULT 'system'`
+        ).run();
+    } catch (error) {
+        console.error("Failed to ensure api_token.owner_user_id column:", error);
+        throw error;
+    }
+}
 
 const dbOperations = {
     initialize: async (c: Context<HonoCustomType>) => {

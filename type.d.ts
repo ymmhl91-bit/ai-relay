@@ -49,6 +49,7 @@ type ApiTokenRow = BaseDbRow & {
     key: string;
     value: string; // JSON 字符串，解析后为 ApiTokenData 类型
     usage: number; // 原始计费单位整数
+    owner_user_id: string; // 归属用户 ID，老数据为 'system'
 }
 
 type ChannelType =
@@ -176,3 +177,32 @@ type AdminSessionRow = BaseDbRow & {
     expires_at: string;
     last_used_at: string;
 }
+
+// users 表的行结构
+type UserRow = BaseDbRow & {
+    id: string;
+    email: string;
+    display_name: string;
+    password_hash: string;
+    role: "admin" | "user";
+    status: "active" | "banned";
+    quota_total: number;
+    invite_code: string | null;
+};
+
+// invite_code 表的行结构
+type InviteCodeRow = BaseDbRow & {
+    code: string;
+    created_by: string;
+    max_uses: number;
+    used_count: number;
+    expires_at: string | null;
+    note: string;
+};
+
+// user_session 表的行结构
+type UserSessionRow = BaseDbRow & {
+    token_hash: string;
+    user_id: string;
+    expires_at: string;
+};

@@ -153,9 +153,14 @@ writeFileSync(file, src);
 
 const parsed = JSON.parse(stripJsonc(src));
 const d1 = parsed.d1_databases?.[0];
-const ae = parsed.analytics_engine_datasets?.[0];
 if (!d1 || d1.database_id !== dbId) die('注入失败：database_id 不匹配');
 
 console.log('✓ wrangler.jsonc 就绪');
 console.log(`  D1: ${d1.binding} -> ${d1.database_name} (${d1.database_id})`);
-console.log(`  AE: ${ae?.binding} -> ${ae?.dataset}`);
+
+const ae = parsed.analytics_engine_datasets?.[0];
+if (ae) {
+  console.log(`  AE: ${ae.binding} -> ${ae.dataset}`);
+} else {
+  console.log('  AE: 未配置（Analytics Engine 未开通），用量统计走 D1，功能不受影响');
+}

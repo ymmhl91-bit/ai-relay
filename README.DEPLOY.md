@@ -4,6 +4,24 @@
 
 对外只发自己的 `sk-` 令牌，上游 API Key 全部留在 Worker 的 secret 里，配合配额、限流、用量统计和管理后台。
 
+## 当前部署
+
+| 项 | 值 |
+| --- | --- |
+| 管理后台 / API 根地址 | https://one-api-workers.ymmhl91.workers.dev |
+| Worker 名称 | `one-api-workers` |
+| D1 数据库 | `one-api-workers` |
+| 自动部署 | 推 `main` 触发 `.github/workflows/deploy.yml` |
+
+客户端接法：
+
+```bash
+export OPENAI_BASE_URL="https://one-api-workers.ymmhl91.workers.dev/v1"
+export OPENAI_API_KEY="sk-<后台生成的令牌>"
+```
+
+Claude Code 等走 Anthropic 协议的客户端，base URL 填 `https://one-api-workers.ymmhl91.workers.dev`，会自动走 `/v1/messages`。
+
 ## 能力
 
 | 能力 | 说明 |
@@ -55,11 +73,12 @@ openssl rand -hex 32
 
 流水线做的事：
 
-1. 装依赖、Worker 类型检查
-2. 构建管理后台到 `public/`
-3. 调 `scripts/ci-prepare.mjs`：查/建 D1 数据库，把 `database_id` 写进 `wrangler.jsonc`
-4. `wrangler deploy`
-5. 推送 `ADMIN_TOKEN`、`CF_API_TOKEN`、`CF_ACCOUNT_ID` 三个运行时 secret
+1. 装依赖、Worker 类型检查、构建管理后台到 `public/`
+2. 调 `scripts/ci-prepare.mjs`：查/建 D1 数据库，把 `database_id` 写进 `wrangler.jsonc`
+3. **先**推送运行时 secret（`ADMIN_TOKEN` / `CF_API_TOKEN` / `CF_ACCOUNT_ID`）
+4. 再 `wrangler deploy`
+
+第 3 步必须在第 4 步之前：`wrangler.jsonc` 里的 `secrets.required` 会在 deploy 时校验，缺任何一个都会拒绝发布。
 
 数据库表结构由 Worker 首次请求时自动创建，不需要手动跑迁移。
 
@@ -75,7 +94,21 @@ export OPENAI_BASE_URL="https://<worker 域名>/v1"
 export OPENAI_API_KEY="sk-<后台生成的令牌>"
 ```
 
-Claude Code 之类用 Anthropic 协议的客户端，把 base URL 指到 `https://<worker 域名>` 即可走 `/v1/messages`。
+## Analytics Engine（可选）
+
+用量细粒度观测依赖 Cloudflare Analytics Engine，而它**没有开通 API**，必须人工点一次：
+
+1. 打开 https://dash.cloudflare.com/?to=/:account/workers/analytics-engine
+2. 按页面提示启用（免费额度足够个人用）
+3. 回到本仓库，把 `wrangler.jsonc` 末尾这段取消注释，然后推一次：
+
+```jsonc
+"analytics_engine_datasets": [
+  { "binding": "USAGE_ANALYTICS", "dataset": "usage_events_by_token" }
+]
+```
+
+未开通时 Worker 照常工作，代码里 `getAnalyticsBinding()` 会返回 `null` 并跳过写入；只是后台的用量图表没有数据。
 
 ## 本地开发
 

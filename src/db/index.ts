@@ -96,6 +96,27 @@ CREATE TABLE IF NOT EXISTS user_session (
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_user_session_user ON user_session(user_id);
+CREATE TABLE IF NOT EXISTS request_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id TEXT,
+    api_key TEXT,
+    model TEXT,
+    channel_key TEXT,
+    prompt_tokens INTEGER,
+    completion_tokens INTEGER,
+    cached_tokens INTEGER,
+    total_tokens INTEGER,
+    cost_raw INTEGER DEFAULT 0,
+    stream INTEGER DEFAULT 0,
+    status INTEGER,
+    latency_ms INTEGER,
+    upstream_latency_ms INTEGER,
+    error_code TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_request_log_user_time ON request_log (user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_request_log_key_time ON request_log (api_key, created_at);
+CREATE INDEX IF NOT EXISTS idx_request_log_created ON request_log (created_at);
 `
 
 let dbReadyPromise: Promise<void> | null = null;

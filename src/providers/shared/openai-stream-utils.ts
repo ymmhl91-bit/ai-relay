@@ -63,7 +63,17 @@ export const checkoutUsageData = async (
                 return
             }
 
-            if (!contentType.includes("application/json")) {
+            // 部分上游（实测 kitool.ai）对 stream:false 的请求也返回
+            // content-type: text/event-stream，但 body 实际是完整的 JSON。
+            // 若只按 content-type 判断就 return，会同时漏记账单和漏写请求日志。
+            // 因此：声明为流式且确实是流式请求时交给 handleStreamResponse；
+            // 其余情况一律尝试按 JSON 解析（真 SSE 会解析失败，被下方 catch 吞掉）。
+            const declaresStream = contentType.includes("text/event-stream")
+            const isStreamRequest = requestBody?.stream === true
+            if (declaresStream && isStreamRequest) {
+                return
+            }
+            if (!declaresStream && !contentType.includes("application/json")) {
                 return
             }
 

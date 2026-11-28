@@ -13,6 +13,11 @@ import {
   AdminLoginResponse,
   UsageLogFilters,
   UsageLogSearchData,
+  User,
+  UserRegisterParams,
+  UserToken,
+  CreatedUserToken,
+  UserUsage,
 } from '@/types'
 import { clearAdminCredentials } from '@/lib/admin-auth'
 import i18n, { getCurrentLanguage } from '@/i18n'
@@ -52,6 +57,9 @@ type TestApiStreamResult = {
 }
 
 const isAdminEndpoint = (endpoint: string): boolean => endpoint.startsWith('/api/admin/')
+
+// 用户接口走 httpOnly Cookie 认证，必须携带凭证
+const isUserEndpoint = (endpoint: string): boolean => endpoint.startsWith('/api/user/')
 
 export function setErrorHandlers(handlers: {
   onUnauthorized?: () => void
@@ -178,7 +186,7 @@ async function request<T>(
 
   try {
     const config = await requestInterceptor(options)
-    const requestConfig = isAdminEndpoint(endpoint)
+    const requestConfig = (isAdminEndpoint(endpoint) || isUserEndpoint(endpoint))
       ? { ...config, credentials: 'include' as const }
       : config
     const response = await fetch(url, requestConfig)
@@ -408,6 +416,65 @@ export const apiClient = {
     request<ApiResponse<boolean>>('/api/admin/auth/logout', {
       method: 'POST',
     }, {
+      skipUnauthorizedHandler: true,
+    }),
+
+  // ===== 用户侧接口（httpOnly Cookie 认证，credentials 由 isUserEndpoint 自动附加）=====
+  // 全部跳过全局 401 处理：用户未登录的 401 是正常状态，不能误清管理员会话
+  userRegister: (params: UserRegisterParams) =>
+    request<ApiResponse<User>>('/api/user/register', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    }, {
+      skipUnauthorizedHandler: true,
+    }),
+
+  userLogin: (email: string, password: string) =>
+    request<ApiResponse<User>>('/api/user/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    }, {
+      skipUnauthorizedHandler: true,
+    }),
+
+  userLogout: () =>
+    request<ApiResponse>('/api/user/logout', {
+      method: 'POST',
+    }, {
+      skipUnauthorizedHandler: true,
+    }),
+
+  userMe: () =>
+    request<ApiResponse<User>>('/api/user/me', { method: 'GET' }, {
+      skipUnauthorizedHandler: true,
+    }),
+
+  listUserTokens: () =>
+    request<ApiResponse<UserToken[]>>('/api/user/token', { method: 'GET' }, {
+      skipUnauthorizedHandler: true,
+    }),
+
+  // 创建 Key：返回完整 key，仅此一次；channel_keys 省略 = 可用全部渠道
+  createUserToken: (name: string, channelKeys?: string[]) =>
+    request<ApiResponse<CreatedUserToken>>('/api/user/token', {
+      method: 'POST',
+      body: JSON.stringify(channelKeys && channelKeys.length > 0
+        ? { name, channel_keys: channelKeys }
+        : { name }),
+    }, {
+      skipUnauthorizedHandler: true,
+    }),
+
+  // 删除 Key：路径参数是列表返回的 rowid（数字），明文 key 不参与传输
+  deleteUserToken: (id: number) =>
+    request<ApiResponse>(`/api/user/token/${id}`, {
+      method: 'DELETE',
+    }, {
+      skipUnauthorizedHandler: true,
+    }),
+
+  userUsage: () =>
+    request<ApiResponse<UserUsage>>('/api/user/usage', { method: 'GET' }, {
       skipUnauthorizedHandler: true,
     }),
 }

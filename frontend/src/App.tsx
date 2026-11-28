@@ -1,9 +1,11 @@
 import { useEffect } from "react";
-import { BrowserRouter as Router, Routes, Route, Navigate } from "react-router-dom";
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AppLayout } from "./components/layout/AppLayout";
+import { UserLayout } from "./components/layout/UserLayout";
 import { Toaster } from "./components/ui/toaster";
 import { useAuthStore } from "./store/auth";
+import { useUserAuthStore } from "./store/user-auth";
 import { Dashboard } from "./pages/Dashboard";
 import { Analytics } from "./pages/Analytics";
 import { UsageLogs } from "./pages/UsageLogs";
@@ -13,6 +15,9 @@ import { Pricing } from "./pages/Pricing";
 import { ApiTest } from "./pages/ApiTest";
 import { NotFound } from "./pages/NotFound";
 import { SystemSettings } from "./pages/SystemSettings";
+import { UserLogin } from "./pages/UserLogin";
+import { UserRegister } from "./pages/UserRegister";
+import { UserTokens } from "./pages/UserTokens";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -51,17 +56,46 @@ function HomeRoute() {
   return <Dashboard />;
 }
 
+// 用户路由守卫：登录态由 /api/user/me 决定（Cookie 认证，前端读不到 token）
+function UserProtectedRoute({ children }: { children: React.ReactNode }) {
+  const { user, isLoading } = useUserAuthStore();
+
+  if (isLoading) {
+    return null;
+  }
+
+  if (!user) {
+    return <Navigate to="/user/login" replace />;
+  }
+
+  return <>{children}</>;
+}
+
+// 按路径前缀切换布局：/user/* 用轻量用户壳，其余保持管理员 AppLayout 原样
+function LayoutSwitch({ children }: { children: React.ReactNode }) {
+  const location = useLocation();
+
+  if (location.pathname.startsWith("/user")) {
+    return <UserLayout>{children}</UserLayout>;
+  }
+
+  return <AppLayout>{children}</AppLayout>;
+}
+
 function App() {
   const { checkAuth } = useAuthStore();
+  const { checkAuth: checkUserAuth } = useUserAuthStore();
 
   useEffect(() => {
     checkAuth();
-  }, [checkAuth]);
+    // 用户登录态独立确认（Cookie），与管理员互不影响
+    checkUserAuth();
+  }, [checkAuth, checkUserAuth]);
 
   return (
     <QueryClientProvider client={queryClient}>
       <Router>
-        <AppLayout>
+        <LayoutSwitch>
           <Routes>
             <Route path="/" element={<HomeRoute />} />
             <Route path="/analytics" element={<Navigate to="/dashboard" replace />} />
@@ -153,9 +187,20 @@ function App() {
                 </ProtectedRoute>
               }
             />
+            {/* ===== 用户侧路由（Cookie 认证，与管理员路由并列）===== */}
+            <Route path="/user/login" element={<UserLogin />} />
+            <Route path="/user/register" element={<UserRegister />} />
+            <Route
+              path="/user/tokens"
+              element={
+                <UserProtectedRoute>
+                  <UserTokens />
+                </UserProtectedRoute>
+              }
+            />
             <Route path="*" element={<NotFound />} />
           </Routes>
-        </AppLayout>
+        </LayoutSwitch>
         <Toaster />
       </Router>
     </QueryClientProvider>

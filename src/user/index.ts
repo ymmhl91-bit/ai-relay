@@ -25,5 +25,5 @@ userApi.get("/me", userAuthMiddleware, meEndpoint);
 // 用户管理自己的 API Key：全部要求登录，归属一律取自会话
 userApi.get("/token", userAuthMiddleware, listMyTokens);
 userApi.post("/token", userAuthMiddleware, createMyToken);
-userApi.delete("/token/:key", userAuthMiddleware, deleteMyToken);
+userApi.delete("/token/:id", userAuthMiddleware, deleteMyToken);
 userApi.get("/usage", userAuthMiddleware, myUsage);

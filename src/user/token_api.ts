@@ -148,18 +148,20 @@ export const listMyTokens = async (c: Context<HonoCustomType>) => {
     }
 
     // 红线 3：归属条件写在 SQL 里，不查全表再内存过滤
+    // rowid 作为对外的稳定标识：明文 key 永不出库，前端只拿这个整数做删除
     const result = await c.env.DB.prepare(
-        `SELECT key, value, usage, created_at
+        `SELECT rowid AS id, key, value, usage, created_at
          FROM api_token
          WHERE owner_user_id = ?
          ORDER BY created_at DESC`
-    ).bind(currentUser.id).all<Pick<ApiTokenRow, "key" | "value" | "usage" | "created_at">>();
+    ).bind(currentUser.id).all<{ id: number; key: string; value: string; usage: number; created_at: string }>();
 
     const data = (result.results || []).map((row) => {
         const tokenData = parseTokenData(row.value);
 
         // 红线 2：逐字段白名单构造，绝不展开 tokenData（里面就有 channel_keys）
         return {
+            id: row.id,
             key: maskApiKey(row.key),
             name: tokenData?.name || "",
             usage: Math.max(0, TokenUtils.normalizeQuota(row.usage)),
@@ -255,10 +257,11 @@ export const createMyToken = async (c: Context<HonoCustomType>) => {
         return fail(c, `每个用户最多创建 ${MAX_TOKENS_PER_USER} 个 API Key`, 400);
     }
 
-    // 唯一一次返回完整 key
+    // 唯一一次返回完整 key；id 供后续删除定位
     return c.json({
         success: true,
         data: {
+            id: Number(insertResult.meta?.last_row_id || 0),
             key,
             name,
             totalQuota,
@@ -266,34 +269,38 @@ export const createMyToken = async (c: Context<HonoCustomType>) => {
     });
 };
 
-// DELETE /api/user/token/:key — 删除自己的 key
+// DELETE /api/user/token/:id — 删除自己的 key（按 rowid 定位，明文 key 不参与传输）
 export const deleteMyToken = async (c: Context<HonoCustomType>) => {
     const currentUser = requireCurrentUser(c);
     if (!currentUser) {
         return fail(c, "未登录或会话已过期", 401);
     }
 
-    const key = (c.req.param("key") || "").trim();
-    if (!key) {
+    const rawId = (c.req.param("id") || "").trim();
+    if (!rawId) {
         return fail(c, "缺少要删除的 Key", 400);
     }
 
-    // 先查归属再删；不存在与不属于自己统一返回 404，避免泄露「这个 key 存在」
-    const row = await c.env.DB.prepare(
-        `SELECT owner_user_id FROM api_token WHERE key = ?`
-    ).bind(key).first<Pick<ApiTokenRow, "owner_user_id">>();
-
-    if (!row || row.owner_user_id !== currentUser.id) {
-        return fail(c, "Key 不存在", 404);
+    // 只接受纯数字 rowid；打码 key 这类字符串一律视为非法参数，
+    // 避免「前端传错东西」被误报成「Key 不存在」而掩盖真实问题。
+    if (!/^\d+$/.test(rawId)) {
+        return fail(c, "无效的 Key 标识", 400);
     }
 
-    // 删除语句再带一次归属条件，防止查询与删除之间出现归属变化
-    const deleteResult = await c.env.DB.prepare(
-        `DELETE FROM api_token WHERE key = ? AND owner_user_id = ?`
-    ).bind(key, currentUser.id).run();
+    const tokenId = Number(rawId);
+    if (!Number.isSafeInteger(tokenId) || tokenId <= 0) {
+        return fail(c, "无效的 Key 标识", 400);
+    }
 
-    if (!deleteResult.success) {
-        return fail(c, "删除失败，请稍后重试", 500);
+    // 一条语句同时校验归属并删除：条件写在 WHERE 里，避免「先查后删」之间的归属变化。
+    // 删不到（不存在或不属于自己）统一返回 404，不泄露「这个 id 存在」。
+    const deleteResult = await c.env.DB.prepare(
+        `DELETE FROM api_token WHERE rowid = ? AND owner_user_id = ?`
+    ).bind(tokenId, currentUser.id).run();
+
+    const deletedChanges = deleteResult.meta?.changes || 0;
+    if (deletedChanges === 0) {
+        return fail(c, "Key 不存在", 404);
     }
 
     return c.json({ success: true });

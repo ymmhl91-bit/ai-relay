@@ -18,7 +18,12 @@ import { SystemSettings } from "./pages/SystemSettings";
 import { InviteCodes } from "./pages/InviteCodes";
 import { UserLogin } from "./pages/UserLogin";
 import { UserRegister } from "./pages/UserRegister";
-import { UserTokens } from "./pages/UserTokens";
+import { UserTokens } from "./pages/user/UserTokens";
+import { UserTokenCreate } from "./pages/user/UserTokenCreate";
+import { UserDashboard } from "./pages/user/UserDashboard";
+import { UserModelSquare } from "./pages/user/UserModelSquare";
+import { UserRedeem } from "./pages/user/UserRedeem";
+import { UserAccount } from "./pages/user/UserAccount";
 import { Users as UsersPage } from "./pages/Users";
 import { RequestLogs } from "./pages/RequestLogs";
 
@@ -203,11 +208,52 @@ function App() {
             {/* ===== 用户侧路由（Cookie 认证，与管理员路由并列）===== */}
             <Route path="/user/login" element={<UserLogin />} />
             <Route path="/user/register" element={<UserRegister />} />
+            <Route path="/user" element={<Navigate to="/user/dashboard" replace />} />
+            <Route
+              path="/user/dashboard"
+              element={
+                <UserProtectedRoute>
+                  <UserDashboard />
+                </UserProtectedRoute>
+              }
+            />
             <Route
               path="/user/tokens"
               element={
                 <UserProtectedRoute>
                   <UserTokens />
+                </UserProtectedRoute>
+              }
+            />
+            <Route
+              path="/user/tokens/new"
+              element={
+                <UserProtectedRoute>
+                  <UserTokenCreate />
+                </UserProtectedRoute>
+              }
+            />
+            <Route
+              path="/user/models"
+              element={
+                <UserProtectedRoute>
+                  <UserModelSquare />
+                </UserProtectedRoute>
+              }
+            />
+            <Route
+              path="/user/redeem"
+              element={
+                <UserProtectedRoute>
+                  <UserRedeem />
+                </UserProtectedRoute>
+              }
+            />
+            <Route
+              path="/user/account"
+              element={
+                <UserProtectedRoute>
+                  <UserAccount />
                 </UserProtectedRoute>
               }
             />

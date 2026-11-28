@@ -20,7 +20,7 @@ export function UserLogin() {
 
     // 已登录直接去我的 Key
     if (!isLoading && user) {
-        return <Navigate to="/user/tokens" replace />;
+        return <Navigate to="/user/dashboard" replace />;
     }
 
     const handleSubmit = async (e: FormEvent) => {
@@ -30,7 +30,7 @@ export function UserLogin() {
         try {
             await login(email.trim(), password);
             addToast("登录成功", "success");
-            navigate("/user/tokens", { replace: true });
+            navigate("/user/dashboard", { replace: true });
         } catch (err) {
             setError(err instanceof Error ? err.message : "登录失败，请稍后重试");
         } finally {

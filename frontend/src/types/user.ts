@@ -33,6 +33,18 @@ export interface UserToken {
     promptTokens?: number;
     completionTokens?: number;
     cachedTokens?: number | null;
+
+    // ===== v2 新增（USER_FRONTEND_V2_CONTRACT.md 3.6）=====
+    // 供应商展示名。后端只给名字，不给渠道标识本身
+    channelNames?: string[];
+    // 模型白名单；空数组 = 不限
+    modelWhitelist?: string[];
+    // 滚动窗口上限（原始计费单位）；null = 不限
+    limit5h?: number | null;
+    limit1d?: number | null;
+    limit7d?: number | null;
+    // 到期时间 ISO 字符串；null = 永不过期
+    expiresAt?: string | null;
 }
 
 // 创建 Key 的返回（key 是完整的，仅此一次）
@@ -41,6 +53,27 @@ export interface CreatedUserToken {
     key: string;
     name: string;
     totalQuota: number;
+    channelNames?: string[];
+    modelWhitelist?: string[];
+    limit5h?: number | null;
+    limit1d?: number | null;
+    limit7d?: number | null;
+    expiresAt?: string | null;
+}
+
+// 创建 Key 的参数（v2）
+export interface CreateUserTokenParams {
+    name: string;
+    // 供应商引用：模型广场返回的不可逆短摘要，不是渠道标识本身
+    channelRef: string;
+    // 模型白名单；空数组表示不限制
+    modelWhitelist?: string[];
+    // 三个滚动窗口上限（原始计费单位）；不传表示不限
+    limit5h?: number;
+    limit1d?: number;
+    limit7d?: number;
+    // 到期时间 ISO 字符串；不传表示永不过期
+    expiresAt?: string | null;
 }
 
 // 用量汇总（GET /api/user/usage）
@@ -59,6 +92,95 @@ export interface UserUsage {
     completionTokens?: number;
     cachedTokens?: number | null;
     cacheHitRate?: number | null;
+}
+
+// ===== 仪表盘（GET /api/user/dashboard）=====
+
+export interface DashboardTotals {
+    requestCount: number;
+    promptTokens: number;
+    completionTokens: number;
+    // 上游未提供 cached_tokens 的请求不计入求和（不是补 0）
+    cachedTokens: number;
+    totalTokens: number;
+    costRaw: number;
+    // prompt 为 0 时没有分母，后端给 null，前端显示「—」
+    cacheHitRate: number | null;
+}
+
+export interface DashboardByKeyRow {
+    // 已删除的 Key 为 null
+    tokenId: number | null;
+    name: string;
+    maskedKey: string;
+    requestCount: number;
+    promptTokens: number;
+    completionTokens: number;
+    cachedTokens: number;
+    costRaw: number;
+}
+
+export interface DashboardByModelRow {
+    model: string;
+    requestCount: number;
+    promptTokens: number;
+    completionTokens: number;
+    cachedTokens: number;
+    costRaw: number;
+}
+
+export interface DashboardData {
+    totals: DashboardTotals;
+    byKey: DashboardByKeyRow[];
+    byModel: DashboardByModelRow[];
+}
+
+// ===== 模型广场（GET /api/user/models）=====
+
+export interface ModelSquarePricing {
+    billingMode: "volume" | "request";
+    // 以下均为「元 / 百万 token」；上游未配置为 null（不是 0）
+    input: number | null;
+    output: number | null;
+    cacheWrite: number | null;
+    cacheRead: number | null;
+    request: number | null;
+}
+
+export interface ModelSquareModel {
+    name: string;
+    upstreamId: string;
+    pricing: ModelSquarePricing;
+}
+
+export interface ModelSquareChannel {
+    // 不可逆短摘要，创建 Key 时回传这个值
+    channelRef: string;
+    channelName: string;
+    channelType: string;
+    tag: string;
+    modelCount: number;
+    minInputPrice: number | null;
+    models: ModelSquareModel[];
+}
+
+export interface ModelSquareProvider {
+    provider: string;
+    channels: ModelSquareChannel[];
+}
+
+export interface ModelSquareData {
+    providers: ModelSquareProvider[];
+}
+
+// ===== 兑换码（POST /api/user/redeem）=====
+
+export interface RedeemResult {
+    amount: number;
+    quotaTotal: number;
+    // 无限额度时后端不核销兑换码，这里为 true
+    notConsumed?: boolean;
+    message?: string;
 }
 
 // 单用户 Key 数量上限（后端硬限制，超出返回 400）

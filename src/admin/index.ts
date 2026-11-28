@@ -37,6 +37,11 @@ import {
     InviteDeleteEndpoint,
 } from "./invite_api"
 import {
+    RedemptionListEndpoint,
+    RedemptionUpsertEndpoint,
+    RedemptionDeleteEndpoint,
+} from "./redemption_api"
+import {
     AdminUserListEndpoint,
     AdminUserUpdateEndpoint,
     AdminUserPasswordEndpoint,
@@ -127,6 +132,11 @@ api.delete("/api/admin/token/:key", TokenDeleteEndpoint)
 api.get("/api/admin/invite", InviteListEndpoint)
 api.post("/api/admin/invite/:code", InviteUpsertEndpoint)
 api.delete("/api/admin/invite/:code", InviteDeleteEndpoint)
+
+// 兑换码管理路由（用户侧 v2）
+api.get("/api/admin/redemption", RedemptionListEndpoint)
+api.post("/api/admin/redemption", RedemptionUpsertEndpoint)
+api.delete("/api/admin/redemption/:code", RedemptionDeleteEndpoint)
 
 // Pricing management routes
 api.get("/api/admin/pricing", PricingGetEndpoint)

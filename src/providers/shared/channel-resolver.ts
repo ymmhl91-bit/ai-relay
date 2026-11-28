@@ -6,6 +6,7 @@ import { CONSTANTS } from "../../constants"
 import { TokenUtils } from "../../admin/token_utils"
 import { writeRequestLog } from "../../admin/request_log"
 import { normalizeChannelConfig } from "../../channel-config"
+import { checkWindowLimits, checkTokenExpiry, checkModelWhitelist } from "./token-limits"
 import {
     buildUsageRequestMetadata,
     hashTokenKey,
@@ -58,6 +59,13 @@ export const resolveChannel = async (
 
     const { tokenData, usage, ownerUserId } = tokenInfo;
 
+    // Key 级限制：过期检查放最前，纯内存、代价为零。
+    // 模型白名单在解析出 requestedModel 之后再查（见下方），避免为了拿 model 先解析 JSON。
+    const expiryCheck = checkTokenExpiry(tokenData);
+    if (!expiryCheck.ok) {
+        return c.text(expiryCheck.message, expiryCheck.status);
+    }
+
     const channelsResult = await fetchChannelsForToken(c, tokenData);
 
     if (!channelsResult.results || channelsResult.results.length === 0) {
@@ -73,6 +81,12 @@ export const resolveChannel = async (
     const requestedModel = requestBody.model;
     if (!requestedModel) {
         return c.text("Model is required", 400);
+    }
+
+    // 模型白名单：拿到 requestedModel 就能判断，不需要查库
+    const modelCheck = checkModelWhitelist(tokenData, String(requestedModel));
+    if (!modelCheck.ok) {
+        return c.text(modelCheck.message, modelCheck.status);
     }
 
     const policy = getRoutePolicy(routeId);
@@ -154,6 +168,12 @@ export const resolveChannel = async (
         if (availableChannels.length === 0) {
             return c.text("Quota exceeded for paid models", 402);
         }
+    }
+
+    // 滚动窗口限额：仅在 Key 真配了 limit_* 时才查库，未配限额的 Key 零额外开销
+    const windowCheck = await checkWindowLimits(c, apiKey, tokenData);
+    if (!windowCheck.ok) {
+        return c.text(windowCheck.message, windowCheck.status);
     }
 
     const selectedChannel = pickHighestPriorityChannel(availableChannels);

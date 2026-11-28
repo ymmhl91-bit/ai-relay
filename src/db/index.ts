@@ -117,6 +117,18 @@ CREATE TABLE IF NOT EXISTS request_log (
 CREATE INDEX IF NOT EXISTS idx_request_log_user_time ON request_log (user_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_request_log_key_time ON request_log (api_key, created_at);
 CREATE INDEX IF NOT EXISTS idx_request_log_created ON request_log (created_at);
+CREATE TABLE IF NOT EXISTS redemption_code (
+    code TEXT PRIMARY KEY,
+    amount INTEGER NOT NULL DEFAULT 0,
+    max_uses INTEGER NOT NULL DEFAULT 1,
+    used_count INTEGER NOT NULL DEFAULT 0,
+    expires_at TEXT,
+    note TEXT NOT NULL DEFAULT '',
+    created_by TEXT NOT NULL DEFAULT 'system',
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_redemption_code_created ON redemption_code (created_at);
 `
 
 let dbReadyPromise: Promise<void> | null = null;

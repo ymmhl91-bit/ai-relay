@@ -155,6 +155,17 @@ type ApiTokenData = {
     name: string;
     channel_keys: string[];
     total_quota: number; // 原始计费单位整数，-1 表示无限额度
+
+    // ===== 以下字段全部可选，缺失即「不限制」，老数据零迁移即可用 =====
+    // 模型白名单。空数组或缺失 = 不限制
+    model_whitelist?: string[];
+    // 滚动窗口花费上限，原始计费单位（1 元 = 1e9）。缺失或 <= 0 表示该窗口不限
+    limit_5h?: number;
+    limit_1d?: number;
+    limit_7d?: number;
+    // 到期时间，ISO 8601 字符串；null / 缺失 = 永不过期
+    expires_at?: string | null;
+    
 }
 
 type RequestTrackingState = {

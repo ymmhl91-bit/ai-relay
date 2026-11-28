@@ -17,7 +17,11 @@ import {
   UserRegisterParams,
   UserToken,
   CreatedUserToken,
+  CreateUserTokenParams,
   UserUsage,
+  DashboardData,
+  ModelSquareData,
+  RedeemResult,
   InviteCode,
   InviteCodeUpsertPayload,
   AdminUser,
@@ -464,13 +468,21 @@ export const apiClient = {
       skipUnauthorizedHandler: true,
     }),
 
-  // 创建 Key：返回完整 key，仅此一次；channel_keys 省略 = 可用全部渠道
-  createUserToken: (name: string, channelKeys?: string[]) =>
+  // 创建 Key：返回完整 key，仅此一次。
+  // v2：必须指定单个供应商（channelRef），可带模型白名单、窗口限额、到期时间
+  createUserToken: (params: CreateUserTokenParams) =>
     request<ApiResponse<CreatedUserToken>>('/api/user/token', {
       method: 'POST',
-      body: JSON.stringify(channelKeys && channelKeys.length > 0
-        ? { name, channel_keys: channelKeys }
-        : { name }),
+      body: JSON.stringify({
+        name: params.name,
+        channel_ref: params.channelRef,
+        model_whitelist: params.modelWhitelist ?? [],
+        // 不传就不写，落库保持「不限」
+        limit_5h: params.limit5h,
+        limit_1d: params.limit1d,
+        limit_7d: params.limit7d,
+        expires_at: params.expiresAt ?? null,
+      }),
     }, {
       skipUnauthorizedHandler: true,
     }),
@@ -485,6 +497,34 @@ export const apiClient = {
 
   userUsage: () =>
     request<ApiResponse<UserUsage>>('/api/user/usage', { method: 'GET' }, {
+      skipUnauthorizedHandler: true,
+    }),
+
+  // ===== v2 用户侧新接口 =====
+  userDashboard: () =>
+    request<ApiResponse<DashboardData>>('/api/user/dashboard', { method: 'GET' }, {
+      skipUnauthorizedHandler: true,
+    }),
+
+  userModels: () =>
+    request<ApiResponse<ModelSquareData>>('/api/user/models', { method: 'GET' }, {
+      skipUnauthorizedHandler: true,
+    }),
+
+  userRedeem: (code: string) =>
+    request<ApiResponse<RedeemResult>>('/api/user/redeem', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    }, {
+      skipUnauthorizedHandler: true,
+    }),
+
+  // 改密码：成功后后端会清空全部会话，前端必须跳回登录页
+  userChangePassword: (currentPassword: string, newPassword: string) =>
+    request<ApiResponse>('/api/user/password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }, {
       skipUnauthorizedHandler: true,
     }),
 

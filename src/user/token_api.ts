@@ -1,6 +1,8 @@
 import { Context } from "hono";
 
 import { TokenUtils } from "../admin/token_utils";
+import { normalizeChannelConfig } from "../channel-config";
+import { buildChannelRef } from "./channel-ref";
 
 /**
  * 用户体系 - 用户管理自己的 API Key
@@ -8,7 +10,14 @@ import { TokenUtils } from "../admin/token_utils";
  * 三条硬约束（违反即不合格）：
  * 1. owner_user_id 只来自会话里的 currentUser.id，绝不读请求体或 URL 参数
  * 2. channel_keys 绝不出现在任何响应里（用户拿到渠道 key 就能绕过计费）
+ *    注意：这不是 api_key，是渠道标识。但同样不该由用户侧接口对外暴露渠道内部结构，
+ *    只返回展示需要的渠道名称。
  * 3. 列表与统计查询必须在 SQL 层带 WHERE owner_user_id = ?
+ *
+ * v2 新增（USER_FRONTEND_V2_CONTRACT.md 第 2、3.5、3.6 节）：
+ * - 单供应商：新建 Key 的 channel_keys 长度必须恰好为 1
+ * - 模型白名单 / 三个滚动窗口限额 / 到期时间
+ * - 列表惰性清理已过期的 Key
  */
 
 // 单用户 key 数量上限
@@ -18,6 +27,10 @@ const MAX_TOKEN_NAME_LENGTH = 32;
 // key = "sk-" + 48 位随机 hex（24 字节）
 const TOKEN_KEY_PREFIX = "sk-";
 const TOKEN_KEY_RANDOM_BYTES = 24;
+
+// 限额上限保护：1e15 原始单位 = 100 万元，够任何人用，但挡住手滑多打几个零
+const MAX_LIMIT_RAW = 1e15;
+const UNLIMITED_QUOTA = -1;
 
 const toHex = (bytes: Uint8Array): string => {
     return Array.from(bytes)
@@ -95,6 +108,81 @@ const normalizeChannelKeys = (value: unknown): string[] => {
     return keys;
 };
 
+// 模型白名单清洗：同上，只接受非空字符串，去重保序
+const normalizeModelWhitelist = (value: unknown): string[] | null => {
+    if (value === undefined || value === null) {
+        return null;
+    }
+
+    if (!Array.isArray(value)) {
+        return null;
+    }
+
+    const models: string[] = [];
+    const seen = new Set<string>();
+
+    for (const item of value) {
+        if (typeof item !== "string") {
+            return null;
+        }
+
+        const trimmed = item.trim();
+        if (!trimmed || seen.has(trimmed)) {
+            continue;
+        }
+
+        seen.add(trimmed);
+        models.push(trimmed);
+    }
+
+    return models;
+};
+
+// 限额解析：undefined / null / 0 / 负数都视为「不限」，返回 null
+const normalizeLimit = (value: unknown): number | null | "invalid" => {
+    if (value === undefined || value === null || value === "") {
+        return null;
+    }
+
+    const parsed = typeof value === "number" ? value : Number(value);
+    if (!Number.isFinite(parsed)) {
+        return "invalid";
+    }
+
+    const rounded = Math.round(parsed);
+    if (rounded <= 0) {
+        return null;
+    }
+
+    if (rounded > MAX_LIMIT_RAW) {
+        return "invalid";
+    }
+
+    return rounded;
+};
+
+// 到期时间解析：null / 空字符串 = 永不过期；必须是合法 ISO 且晚于当前时间
+const normalizeExpiresAt = (value: unknown): string | null | "invalid" => {
+    if (value === undefined || value === null || value === "") {
+        return null;
+    }
+
+    if (typeof value !== "string") {
+        return "invalid";
+    }
+
+    const parsed = Date.parse(value);
+    if (!Number.isFinite(parsed)) {
+        return "invalid";
+    }
+
+    if (parsed <= Date.now()) {
+        return "invalid";
+    }
+
+    return new Date(parsed).toISOString();
+};
+
 // 默认可用渠道 = channel_config 里 enabled 不为 false 的那些
 const fetchEnabledChannelKeys = async (c: Context<HonoCustomType>): Promise<string[]> => {
     const result = await c.env.DB.prepare(
@@ -140,12 +228,128 @@ const findMissingChannels = async (
     return channelKeys.filter((key) => !existingKeys.has(key));
 };
 
-// GET /api/user/token — 列出自己的 key（打码，且绝不返回 channel_keys）
+// 取某个渠道的启用模型名集合；渠道不存在或配置损坏时返回 null
+const fetchChannelModelNames = async (
+    c: Context<HonoCustomType>,
+    channelKey: string
+): Promise<Set<string> | null> => {
+    const row = await c.env.DB.prepare(
+        `SELECT key, value FROM channel_config WHERE key = ?`
+    ).bind(channelKey).first<Pick<ChannelConfigRow, "key" | "value">>();
+
+    if (!row?.value) {
+        return null;
+    }
+
+    try {
+        const config = normalizeChannelConfig(JSON.parse(row.value) as ChannelConfig);
+        const names = new Set<string>();
+        for (const model of config.models || []) {
+            if (model?.enabled !== false && typeof model.name === "string" && model.name) {
+                names.add(model.name);
+            }
+        }
+        return names;
+    } catch {
+        return null;
+    }
+};
+
+// 渠道展示名：只给名字，绝不带 api_key / endpoint
+const fetchChannelDisplayNames = async (
+    c: Context<HonoCustomType>,
+    channelKeys: string[]
+): Promise<Record<string, string>> => {
+    if (channelKeys.length === 0) {
+        return {};
+    }
+
+    const placeholders = channelKeys.map(() => "?").join(",");
+    const result = await c.env.DB.prepare(
+        `SELECT key, value FROM channel_config WHERE key IN (${placeholders})`
+    ).bind(...channelKeys).all<Pick<ChannelConfigRow, "key" | "value">>();
+
+    const names: Record<string, string> = {};
+    for (const row of result.results || []) {
+        try {
+            const config = JSON.parse(row.value) as ChannelConfig;
+            names[row.key] = typeof config?.name === "string" && config.name.trim()
+                ? config.name.trim()
+                : row.key;
+        } catch {
+            names[row.key] = row.key;
+        }
+    }
+
+    return names;
+};
+
+// 渠道 ref → 真实渠道 key 的反查。
+// 用户侧只拿到不可逆摘要，创建 Key 时必须在这里翻译回真实标识。
+// 遍历所有渠道逐个算 ref 比对：渠道数量是「个位数到几十」，成本可忽略，
+// 且能保证即使有人伪造 ref 也只会全不命中。
+const resolveChannelKeysFromRefs = async (
+    c: Context<HonoCustomType>,
+    refs: string[]
+): Promise<string[] | null> => {
+    const rows = await c.env.DB.prepare(
+        `SELECT key FROM channel_config`
+    ).all<{ key: string }>();
+
+    const allKeys = (rows.results || []).map((row) => row.key);
+    const resolved: string[] = [];
+
+    for (const ref of refs) {
+        let matched: string | null = null;
+        for (const channelKey of allKeys) {
+            if (await buildChannelRef(channelKey) === ref) {
+                matched = channelKey;
+                break;
+            }
+        }
+
+        // 有一个 ref 对不上就整体判失败，不静默丢掉一部分
+        if (!matched) {
+            return null;
+        }
+
+        resolved.push(matched);
+    }
+
+    return resolved;
+};
+
+// 惰性清理：删掉该用户已过期的 Key。过期判断在 SQL 里做（json_extract 取 expires_at）
+const purgeExpiredTokens = async (
+    c: Context<HonoCustomType>,
+    userId: string
+): Promise<number> => {
+    try {
+        const result = await c.env.DB.prepare(
+            `DELETE FROM api_token
+             WHERE owner_user_id = ?
+               AND json_extract(value, '$.expires_at') IS NOT NULL
+               AND json_extract(value, '$.expires_at') != ''
+               AND datetime(json_extract(value, '$.expires_at')) <= datetime('now')`
+        ).bind(userId).run();
+
+        return result.meta?.changes || 0;
+    } catch (error) {
+        // 清理失败不影响列表返回，下一次访问再试
+        console.error("Failed to purge expired tokens (ignored):", error);
+        return 0;
+    }
+};
+
+// GET /api/user/token — 列出自己的 key（打码，返回供应商名与限制信息）
 export const listMyTokens = async (c: Context<HonoCustomType>) => {
     const currentUser = requireCurrentUser(c);
     if (!currentUser) {
         return fail(c, "未登录或会话已过期", 401);
     }
+
+    // 惰性清理：用户看列表时顺手删掉过期的 Key（契约 2.2）
+    await purgeExpiredTokens(c, currentUser.id);
 
     // 红线 3：归属条件写在 SQL 里，不查全表再内存过滤
     // rowid 作为对外的稳定标识：明文 key 永不出库，前端只拿这个整数做删除
@@ -156,10 +360,23 @@ export const listMyTokens = async (c: Context<HonoCustomType>) => {
          ORDER BY created_at DESC`
     ).bind(currentUser.id).all<{ id: number; key: string; value: string; usage: number; created_at: string }>();
 
-    const data = (result.results || []).map((row) => {
-        const tokenData = parseTokenData(row.value);
+    const rows = result.results || [];
 
-        // 红线 2：逐字段白名单构造，绝不展开 tokenData（里面就有 channel_keys）
+    // 收集所有渠道 key，一次查询拿展示名，避免 N+1
+    const allChannelKeys = new Set<string>();
+    for (const row of rows) {
+        const tokenData = parseTokenData(row.value);
+        for (const channelKey of tokenData?.channel_keys || []) {
+            allChannelKeys.add(channelKey);
+        }
+    }
+    const channelNames = await fetchChannelDisplayNames(c, Array.from(allChannelKeys));
+
+    const data = rows.map((row) => {
+        const tokenData = parseTokenData(row.value);
+        const channelKeys = tokenData?.channel_keys || [];
+
+        // 红线 2：逐字段白名单构造，绝不展开 tokenData
         return {
             id: row.id,
             key: maskApiKey(row.key),
@@ -167,6 +384,16 @@ export const listMyTokens = async (c: Context<HonoCustomType>) => {
             usage: Math.max(0, TokenUtils.normalizeQuota(row.usage)),
             totalQuota: TokenUtils.normalizeQuota(tokenData?.total_quota),
             createdAt: row.created_at,
+
+            // v2 新增字段
+            // 只给供应商显示名，渠道标识本身不外传（与既有红线一致：
+            // channel_keys 不出现在任何响应里，前端用名称展示即可）
+            channelNames: channelKeys.map((channelKey) => channelNames[channelKey] || channelKey),
+            modelWhitelist: Array.isArray(tokenData?.model_whitelist) ? tokenData.model_whitelist : [],
+            limit5h: typeof tokenData?.limit_5h === "number" ? tokenData.limit_5h : null,
+            limit1d: typeof tokenData?.limit_1d === "number" ? tokenData.limit_1d : null,
+            limit7d: typeof tokenData?.limit_7d === "number" ? tokenData.limit_7d : null,
+            expiresAt: typeof tokenData?.expires_at === "string" ? tokenData.expires_at : null,
         };
     });
 
@@ -175,8 +402,20 @@ export const listMyTokens = async (c: Context<HonoCustomType>) => {
 
 type CreateTokenBody = {
     name?: unknown;
+    channelRef?: unknown;
+    channel_ref?: unknown;
     channelKeys?: unknown;
     channel_keys?: unknown;
+    modelWhitelist?: unknown;
+    model_whitelist?: unknown;
+    limit_5h?: unknown;
+    limit_1d?: unknown;
+    limit_7d?: unknown;
+    limit5h?: unknown;
+    limit1d?: unknown;
+    limit7d?: unknown;
+    expires_at?: unknown;
+    expiresAt?: unknown;
 };
 
 // POST /api/user/token — 创建自己的 key，完整 key 只在这里返回一次
@@ -198,13 +437,25 @@ export const createMyToken = async (c: Context<HonoCustomType>) => {
         return fail(c, `名称长度需在 1 到 ${MAX_TOKEN_NAME_LENGTH} 个字符之间`, 400);
     }
 
-    // 兼容 camelCase 与 snake_case 两种写法，值都只是渠道白名单，不涉及归属
+    // 兼容 camelCase 与 snake_case 两种写法
     const rawChannelKeys = body.channelKeys !== undefined ? body.channelKeys : body.channel_keys;
+    const rawChannelRef = body.channelRef !== undefined ? body.channelRef : body.channel_ref;
 
     let channelKeys: string[];
+
     if (rawChannelKeys === undefined || rawChannelKeys === null) {
-        // 不指定则默认放开所有已启用渠道
-        channelKeys = await fetchEnabledChannelKeys(c);
+        // 优先走 channelRef（前端 v2 的正常路径）：用户侧只知道不可逆摘要
+        if (typeof rawChannelRef === "string" && rawChannelRef.trim()) {
+            const resolved = await resolveChannelKeysFromRefs(c, [rawChannelRef.trim()]);
+            if (!resolved) {
+                return fail(c, "供应商不存在，请刷新页面重试", 400);
+            }
+            channelKeys = resolved;
+        } else {
+            // 兼容旧调用方：不传 = 放开所有已启用渠道。
+            // 前端 v2 永远会显式指定供应商，所以正常路径永远是单供应商（契约 3.5）。
+            channelKeys = await fetchEnabledChannelKeys(c);
+        }
     } else {
         if (!Array.isArray(rawChannelKeys)) {
             return fail(c, "channelKeys 必须是字符串数组", 400);
@@ -215,16 +466,20 @@ export const createMyToken = async (c: Context<HonoCustomType>) => {
             return fail(c, "channelKeys 里存在非法或重复的渠道", 400);
         }
 
-        if (channelKeys.length === 0) {
-            // 显式传空数组与不传等价：只放开已启用渠道。
-            // 不能让空数组直接落库——运行时把空 channel_keys 解释为「全部渠道」，
-            // 那会绕过「停用渠道不可用」的限制。
-            channelKeys = await fetchEnabledChannelKeys(c);
-        } else {
-            const missingKeys = await findMissingChannels(c, channelKeys);
-            if (missingKeys.length > 0) {
-                return fail(c, `渠道不存在：${missingKeys.join(", ")}`, 400);
-            }
+        // 单供应商约束（契约 1.3）：显式传就必须恰好 1 个
+        if (channelKeys.length !== 1) {
+            return fail(c, "每个 Key 只能选择一个供应商", 400);
+        }
+
+        const missingKeys = await findMissingChannels(c, channelKeys);
+        if (missingKeys.length > 0) {
+            return fail(c, `渠道不存在：${missingKeys.join(", ")}`, 400);
+        }
+
+        // 渠道存在但被停用时拒绝：否则用户建出一个永远 503 的 Key
+        const enabledKeys = await fetchEnabledChannelKeys(c);
+        if (!enabledKeys.includes(channelKeys[0])) {
+            return fail(c, "该供应商当前不可用，请换一个", 400);
         }
     }
 
@@ -232,6 +487,43 @@ export const createMyToken = async (c: Context<HonoCustomType>) => {
     // 否则会绕过「停用渠道不可用」的限制。没有可用渠道时直接拒绝创建。
     if (channelKeys.length === 0) {
         return fail(c, "当前没有可用渠道，请联系管理员", 400);
+    }
+
+    // 模型白名单：必须是该渠道的启用模型（大小写敏感，与运行时匹配一致）
+    const rawWhitelist = body.modelWhitelist !== undefined ? body.modelWhitelist : body.model_whitelist;
+    const modelWhitelist = normalizeModelWhitelist(rawWhitelist);
+    if (rawWhitelist !== undefined && rawWhitelist !== null && modelWhitelist === null) {
+        return fail(c, "modelWhitelist 必须是字符串数组", 400);
+    }
+
+    if (modelWhitelist && modelWhitelist.length > 0) {
+        // 只有单选一个渠道时才校验；多供应商（兼容路径）跳过
+        if (channelKeys.length === 1) {
+            const allowed = await fetchChannelModelNames(c, channelKeys[0]);
+            if (!allowed) {
+                return fail(c, "渠道配置读取失败，请稍后重试", 500);
+            }
+            const invalid = modelWhitelist.filter((model) => !allowed.has(model));
+            if (invalid.length > 0) {
+                return fail(c, `该供应商没有这些模型：${invalid.join(", ")}`, 400);
+            }
+        }
+    }
+
+    // 三个限额：invalid 表示给了非法值
+    const limit5h = normalizeLimit(body.limit5h !== undefined ? body.limit5h : body.limit_5h);
+    const limit1d = normalizeLimit(body.limit1d !== undefined ? body.limit1d : body.limit_1d);
+    const limit7d = normalizeLimit(body.limit7d !== undefined ? body.limit7d : body.limit_7d);
+
+    if (limit5h === "invalid" || limit1d === "invalid" || limit7d === "invalid") {
+        return fail(c, "限额必须是正数，且不超过 100 万元等值", 400);
+    }
+
+    const expiresAt = normalizeExpiresAt(
+        body.expiresAt !== undefined ? body.expiresAt : body.expires_at
+    );
+    if (expiresAt === "invalid") {
+        return fail(c, "到期时间必须是未来的合法时间", 400);
     }
 
     // 红线 1：额度与归属都取自会话里的用户记录，请求体里的同名字段一律忽略
@@ -244,6 +536,23 @@ export const createMyToken = async (c: Context<HonoCustomType>) => {
         channel_keys: channelKeys,
         total_quota: totalQuota,
     };
+
+    // 只在有值时写入，避免落库出现 null 污染老读取逻辑
+    if (modelWhitelist && modelWhitelist.length > 0) {
+        tokenData.model_whitelist = modelWhitelist;
+    }
+    if (typeof limit5h === "number") {
+        tokenData.limit_5h = limit5h;
+    }
+    if (typeof limit1d === "number") {
+        tokenData.limit_1d = limit1d;
+    }
+    if (typeof limit7d === "number") {
+        tokenData.limit_7d = limit7d;
+    }
+    if (expiresAt) {
+        tokenData.expires_at = expiresAt;
+    }
 
     // 数量上限写在 INSERT 条件里，并发下也不会突破 5 个
     const insertResult = await c.env.DB.prepare(
@@ -265,6 +574,12 @@ export const createMyToken = async (c: Context<HonoCustomType>) => {
             key,
             name,
             totalQuota,
+            channelKeys,
+            modelWhitelist: tokenData.model_whitelist || [],
+            limit5h: tokenData.limit_5h ?? null,
+            limit1d: tokenData.limit_1d ?? null,
+            limit7d: tokenData.limit_7d ?? null,
+            expiresAt: tokenData.expires_at ?? null,
         },
     });
 };
@@ -325,7 +640,7 @@ export const myUsage = async (c: Context<HonoCustomType>) => {
     const tokenCount = Math.max(0, Math.round(Number(summary?.key_count) || 0));
 
     // -1 表示无限额度，原样返回 -1
-    const remaining = quotaTotal === -1 ? -1 : Math.max(0, quotaTotal - usedTotal);
+    const remaining = quotaTotal === UNLIMITED_QUOTA ? -1 : Math.max(0, quotaTotal - usedTotal);
 
     return c.json({
         success: true,

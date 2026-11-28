@@ -62,5 +62,50 @@ const nullOk = rows[0].cached_tokens === null && rows[1].cached_tokens === 0;
 console.log(nullOk ? 'PASS  NULL 与 0 在库里可区分' : `FAIL  NULL/0 混淆: ${JSON.stringify(rows)}`);
 nullOk ? pass++ : fail++;
 
+// ===== 兑换码表（用户侧 v2）：必须也在初始化 SQL 里，不能靠手工建 =====
+const redeemCols = db.prepare("PRAGMA table_info(redemption_code)").all().map(r => r.name);
+const expectRedeemCols = ['code','amount','max_uses','used_count','expires_at',
+  'note','created_by','created_at','updated_at'];
+const missRedeem = expectRedeemCols.filter(c => !redeemCols.includes(c));
+console.log(missRedeem.length === 0
+  ? `PASS  redemption_code 建表成功，${redeemCols.length} 列齐全`
+  : `FAIL  redemption_code 缺列: ${missRedeem.join(',')}`);
+missRedeem.length === 0 ? pass++ : fail++;
+
+const redeemIdx = db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='redemption_code'").all().map(r => r.name);
+const redeemIdxOk = redeemIdx.includes('idx_redemption_code_created');
+console.log(redeemIdxOk ? 'PASS  redemption_code 索引已建' : `FAIL  缺 idx_redemption_code_created: ${redeemIdx.join(',')}`);
+redeemIdxOk ? pass++ : fail++;
+
+// 兑换码的核心约束：used_count 与 max_uses 必须是整数，且条件更新语义正确
+db.exec(`INSERT INTO redemption_code (code, amount, max_uses) VALUES ('RD-T1', 1000000000, 1)`);
+const cond1 = db.prepare(
+  `UPDATE redemption_code SET used_count = used_count + 1 WHERE code = 'RD-T1' AND used_count < max_uses`
+).run();
+const cond2 = db.prepare(
+  `UPDATE redemption_code SET used_count = used_count + 1 WHERE code = 'RD-T1' AND used_count < max_uses`
+).run();
+const condOk = Number(cond1.changes) === 1 && Number(cond2.changes) === 0;
+console.log(condOk
+  ? 'PASS  条件更新：第一次 changes=1，第二次 changes=0（原子核销成立）'
+  : `FAIL  条件更新异常: first=${cond1.changes}, second=${cond2.changes}`);
+condOk ? pass++ : fail++;
+
+const finalUsed = db.prepare(`SELECT used_count FROM redemption_code WHERE code = 'RD-T1'`).get().used_count;
+console.log(finalUsed === 1 ? 'PASS  used_count 只加了一次' : `FAIL  used_count=${finalUsed}`);
+finalUsed === 1 ? pass++ : fail++;;
+
+// 金额与 used_count 都必须是 INTEGER 类型（否则加法会退化成浮点或字符串拼接）
+const redeemTypes = Object.fromEntries(
+  db.prepare("PRAGMA table_info(redemption_code)").all().map(r => [r.name, r.type])
+);
+const typeOk = redeemTypes.amount === 'INTEGER'
+  && redeemTypes.max_uses === 'INTEGER'
+  && redeemTypes.used_count === 'INTEGER';
+console.log(typeOk
+  ? 'PASS  amount / max_uses / used_count 均为 INTEGER'
+  : `FAIL  类型异常: ${JSON.stringify(redeemTypes)}`);
+typeOk ? pass++ : fail++;
+
 console.log(`\n=== TOTAL: ${pass} PASS, ${fail} FAIL ===`);
 process.exit(fail === 0 ? 0 : 1);

@@ -33,6 +33,8 @@ export const fetchTokenData = async (c: Context<HonoCustomType>, apiKey: string)
     return {
         tokenData,
         usage: tokenResult.usage as number || 0,
+        // owner_user_id 是表列而非 value(JSON) 内字段，JSON.parse 后会丢，这里单独带出
+        ownerUserId: (tokenResult.owner_user_id as string | undefined) ?? null,
     };
 }
 

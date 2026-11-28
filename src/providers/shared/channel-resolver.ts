@@ -4,6 +4,7 @@ import { RouteId, getRoutePolicy } from "./route-policy"
 import { findChannelModelMapping, getJsonSetting } from "../../utils"
 import { CONSTANTS } from "../../constants"
 import { TokenUtils } from "../../admin/token_utils"
+import { writeRequestLog } from "../../admin/request_log"
 import { normalizeChannelConfig } from "../../channel-config"
 import {
     buildUsageRequestMetadata,
@@ -55,7 +56,7 @@ export const resolveChannel = async (
         return c.text("Invalid API key", 401);
     }
 
-    const { tokenData, usage } = tokenInfo;
+    const { tokenData, usage, ownerUserId } = tokenInfo;
 
     const channelsResult = await fetchChannelsForToken(c, tokenData);
 
@@ -218,6 +219,35 @@ export const resolveChannel = async (
             } else {
                 writeUsageSuccessEvent(c, usageContext, usage, costResult);
             }
+            // 请求日志：只记元数据，不记正文。尽力而为，失败绝不影响主流程
+            const cachedTokensRaw = (usage as {
+                prompt_tokens_details?: { cached_tokens?: number } | null;
+            }).prompt_tokens_details?.cached_tokens;
+            const promptTokensRaw = typeof usage.prompt_tokens === "number" ? usage.prompt_tokens : null;
+            const completionTokensRaw = typeof usage.completion_tokens === "number" ? usage.completion_tokens : null;
+            const totalTokensRaw = typeof usage.total_tokens === "number"
+                ? usage.total_tokens
+                : (promptTokensRaw !== null && completionTokensRaw !== null
+                    ? promptTokensRaw + completionTokensRaw
+                    : null);
+            await writeRequestLog(c, {
+                userId: ownerUserId && ownerUserId !== "system" ? ownerUserId : null,
+                apiKey,
+                model: requestedModel,
+                channelKey: activeChannel.key,
+                promptTokens: promptTokensRaw,
+                completionTokens: completionTokensRaw,
+                // 上游没返回 cached_tokens 时必须为 null，绝不写 0（0 = 确实没命中）
+                cachedTokens: typeof cachedTokensRaw === "number" ? cachedTokensRaw : null,
+                totalTokens: totalTokensRaw,
+                costRaw: costResult.totalCost || 0,
+                stream: usageContext.streamMode === "stream",
+                status: costResult.quotaExceeded ? 402 : 200,
+                latencyMs: Date.now() - requestStartedAt,
+                // 无法区分上游与中转耗时，如实留空而不是编造
+                upstreamLatencyMs: null,
+                errorCode: costResult.quotaExceeded ? "quota_exceeded" : null,
+            });
             usageLogState = "done";
         } catch (error) {
             usageLogState = "idle";

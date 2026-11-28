@@ -29,6 +29,10 @@ export interface UserToken {
     totalQuota: number;
     usage: number;
     createdAt: string;
+    requestCount?: number;
+    promptTokens?: number;
+    completionTokens?: number;
+    cachedTokens?: number | null;
 }
 
 // 创建 Key 的返回（key 是完整的，仅此一次）
@@ -50,6 +54,11 @@ export interface UserUsage {
     remaining: number;
     /** 当前账号下的 Key 数量 */
     tokenCount: number;
+    requestCount?: number;
+    promptTokens?: number;
+    completionTokens?: number;
+    cachedTokens?: number | null;
+    cacheHitRate?: number | null;
 }
 
 // 单用户 Key 数量上限（后端硬限制，超出返回 400）

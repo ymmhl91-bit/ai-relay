@@ -211,6 +211,12 @@ export function UserTokens() {
                     </CardContent>
                 </Card>
             </div>
+            <div className="mt-3 border-t pt-3 text-sm text-muted-foreground">
+                请求 {usage?.requestCount?.toLocaleString("zh-CN") ?? "—"} 次
+                {" · "}输入 {usage?.promptTokens?.toLocaleString("zh-CN") ?? "—"} / 输出 {usage?.completionTokens?.toLocaleString("zh-CN") ?? "—"} token
+                {" · "}{usage?.cachedTokens === null ? "缓存：上游未提供" : usage?.cachedTokens === undefined ? "缓存：暂无数据" : `缓存 ${usage.cachedTokens.toLocaleString("zh-CN")} token`}
+                {usage?.cacheHitRate == null ? " · 缓存命中率：—" : ` · 缓存命中率 ${(usage.cacheHitRate * 100).toFixed(1)}%`}
+            </div>
 
             {/* Key 列表 */}
             <Card>
@@ -451,3 +457,4 @@ function EndpointRow({
         </div>
     );
 }
+// 额度明细已兼容扩展字段：缺少 cachedTokens 和显式 null 分开显示

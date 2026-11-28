@@ -19,6 +19,8 @@ import { InviteCodes } from "./pages/InviteCodes";
 import { UserLogin } from "./pages/UserLogin";
 import { UserRegister } from "./pages/UserRegister";
 import { UserTokens } from "./pages/UserTokens";
+import { Users as UsersPage } from "./pages/Users";
+import { RequestLogs } from "./pages/RequestLogs";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -188,6 +190,8 @@ function App() {
                 </ProtectedRoute>
               }
             />
+            <Route path="/users" element={<ProtectedRoute><UsersPage /></ProtectedRoute>} />
+            <Route path="/logs" element={<ProtectedRoute><RequestLogs /></ProtectedRoute>} />
             <Route
               path="/settings"
               element={

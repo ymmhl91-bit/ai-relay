@@ -19,6 +19,8 @@ import {
   SlidersHorizontal,
   Ticket,
   Zap,
+  Users,
+  ScrollText,
 } from "lucide-react";
 import { useAuthStore } from "@/store/auth";
 import { useState } from "react";
@@ -39,6 +41,7 @@ interface NavItem {
   href: string;
   icon: React.ComponentType<{ className?: string }>;
   group: NavGroup;
+  label?: string;
 }
 
 const navItemDefs: NavItem[] = [
@@ -47,7 +50,9 @@ const navItemDefs: NavItem[] = [
   { titleKey: "sidebar.tokens", href: "/tokens", icon: Key, group: "management" },
   { titleKey: "sidebar.pricing", href: "/pricing", icon: DollarSign, group: "management" },
   { titleKey: "sidebar.invites", href: "/invites", icon: Ticket, group: "management" },
+  { titleKey: "sidebar.users", href: "/users", icon: Users, group: "management", label: "用户" },
   { titleKey: "sidebar.usageLogs", href: "/usage-logs", icon: FileText, group: "tools" },
+  { titleKey: "sidebar.requestLogs", href: "/logs", icon: ScrollText, group: "tools", label: "请求日志" },
   { titleKey: "sidebar.apiTest", href: "/api-test", icon: TestTube2, group: "tools" },
   { titleKey: "sidebar.settings", href: "/settings", icon: SlidersHorizontal, group: "system" },
 ];
@@ -120,7 +125,7 @@ export function Sidebar({
 
   const NavLink = ({ item }: { item: NavItem }) => {
     const isActive = location.pathname === item.href || location.pathname.startsWith(`${item.href}/`);
-    const title = t(item.titleKey);
+    const title = item.label || t(item.titleKey);
     return (
       <Link
         to={item.href}

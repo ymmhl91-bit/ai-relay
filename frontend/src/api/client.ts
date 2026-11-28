@@ -20,6 +20,14 @@ import {
   UserUsage,
   InviteCode,
   InviteCodeUpsertPayload,
+  AdminUser,
+  AdminUsersData,
+  AdminUserUpdate,
+  AdminLogsData,
+  AdminLogStats,
+  AdminLogFilters,
+  AdminLogRetention,
+  AdminLogCleanupResult,
 } from '@/types'
 import { clearAdminCredentials } from '@/lib/admin-auth'
 import i18n, { getCurrentLanguage } from '@/i18n'
@@ -165,7 +173,7 @@ function buildAudioFilename(endpoint: string, contentType: string): string {
   return `${suffix}.${extension}`
 }
 
-function buildQueryString(params: Record<string, string | number | undefined>): string {
+function buildQueryString(params: Record<string, string | number | boolean | undefined>): string {
   const searchParams = new URLSearchParams()
 
   Object.entries(params).forEach(([key, value]) => {
@@ -497,5 +505,42 @@ export const apiClient = {
   deleteInviteCode: (code: string) =>
     request<ApiResponse>(`/api/admin/invite/${encodeURIComponent(code)}`, {
       method: 'DELETE',
+    }),
+
+  // ===== 管理员用户管理 =====
+  listAdminUsers: (params: { limit?: number; offset?: number; q?: string } = {}) =>
+    request<ApiResponse<AdminUsersData>>(`/api/admin/users${buildQueryString(params)}`, { method: 'GET' }),
+
+  updateAdminUser: (id: string, payload: AdminUserUpdate) =>
+    request<ApiResponse<AdminUser>>(`/api/admin/users/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  resetAdminUserPassword: (id: string, password: string) =>
+    request<ApiResponse<boolean>>(`/api/admin/users/${encodeURIComponent(id)}/password`, {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    }),
+
+  // ===== 管理员请求日志 =====
+  listAdminLogs: (params: AdminLogFilters = {}) =>
+    request<ApiResponse<AdminLogsData>>(`/api/admin/logs${buildQueryString({ userId: params.userId, apiKey: params.apiKey, model: params.model, status: params.status, from: params.from, to: params.to, limit: params.limit, offset: params.offset })}`, { method: 'GET' }),
+
+  getAdminLogStats: (params: Pick<AdminLogFilters, 'from' | 'to'> = {}) =>
+    request<ApiResponse<AdminLogStats>>(`/api/admin/logs/stats${buildQueryString(params)}`, { method: 'GET' }),
+
+  cleanupAdminLogs: (params: { before?: string; all?: boolean }) =>
+    request<ApiResponse<AdminLogCleanupResult>>(`/api/admin/logs${buildQueryString({ before: params.before, all: params.all ? 'true' : undefined })}`, {
+      method: 'DELETE',
+    }),
+
+  getAdminLogRetention: () =>
+    request<ApiResponse<AdminLogRetention>>('/api/admin/logs/retention', { method: 'GET' }),
+
+  saveAdminLogRetention: (days: number) =>
+    request<ApiResponse<AdminLogRetention>>('/api/admin/logs/retention', {
+      method: 'POST',
+      body: JSON.stringify({ days }),
     }),
 }

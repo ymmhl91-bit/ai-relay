@@ -36,6 +36,18 @@ import {
     InviteUpsertEndpoint,
     InviteDeleteEndpoint,
 } from "./invite_api"
+import {
+    AdminUserListEndpoint,
+    AdminUserUpdateEndpoint,
+    AdminUserPasswordEndpoint,
+} from "./user_admin_api"
+import {
+    AdminLogListEndpoint,
+    AdminLogStatsEndpoint,
+    AdminLogDeleteEndpoint,
+    AdminLogRetentionGetEndpoint,
+    AdminLogRetentionUpdateEndpoint,
+} from "./log_api"
 import { getSystemConfig, isTelegramSecurityEnabled } from "../system-config"
 import { t } from "../i18n"
 import {
@@ -131,3 +143,15 @@ api.get("/api/admin/analytics/trend", AnalyticsTrendEndpoint)
 api.get("/api/admin/analytics/breakdown", AnalyticsBreakdownEndpoint)
 api.get("/api/admin/analytics/events", AnalyticsEventsEndpoint)
 api.get("/api/admin/usage-logs", UsageLogSearchEndpoint)
+
+// ===== 用户管理（管理员）=====
+api.get("/api/admin/users", AdminUserListEndpoint)
+api.patch("/api/admin/users/:id", AdminUserUpdateEndpoint)
+api.post("/api/admin/users/:id/password", AdminUserPasswordEndpoint)
+
+// ===== 请求日志（管理员）=====
+api.get("/api/admin/logs", AdminLogListEndpoint)
+api.get("/api/admin/logs/stats", AdminLogStatsEndpoint)
+api.delete("/api/admin/logs", AdminLogDeleteEndpoint)
+api.get("/api/admin/logs/retention", AdminLogRetentionGetEndpoint)
+api.post("/api/admin/logs/retention", AdminLogRetentionUpdateEndpoint)

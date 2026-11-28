@@ -5,7 +5,7 @@ import { apiClient } from "@/api/client";
 import { type CreatedUserToken, USER_TOKEN_LIMIT } from "@/types";
 import { formatQuota } from "@/lib/user-quota";
 import { PageContainer } from "@/components/ui/page-container";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -148,6 +148,36 @@ export function UserTokens() {
                 </div>
             }
         >
+            {/* 接入信息：用户拿到 Key 后要知道往哪儿填 */}
+            <Card className="mb-6">
+                <CardHeader className="pb-3">
+                    <CardTitle className="text-base">怎么用这个 Key</CardTitle>
+                    <CardDescription>
+                        把下面两个值填进你用的客户端（ChatBox / NextChat / Cherry Studio / Cursor / 沉浸式翻译 等）
+                    </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                    <EndpointRow
+                        label="接口地址（Base URL）"
+                        value={`${window.location.origin}/v1`}
+                        hint="OpenAI 兼容格式。若客户端提示路径重复，可去掉末尾的 /v1 只填域名"
+                    />
+                    <EndpointRow
+                        label="API Key"
+                        value="填你在下面创建的那个 sk- 开头的 Key"
+                        hint="不填 Key 或 Key 无效会返回 401"
+                        isPlaceholder
+                    />
+                    <div className="rounded-md border bg-muted/40 p-3 text-xs leading-relaxed text-muted-foreground">
+                        <div className="mb-1 font-medium text-foreground">常见客户端怎么填</div>
+                        <div>· <b>ChatBox / NextChat</b>：接口地址填上面的 Base URL，模型名填你需要的（如 <code>gpt-6.2-sol</code>）</div>
+                        <div>· <b>Cursor / Continue</b>：Base URL 同上，若它自动补 <code>/v1</code> 则只填域名部分</div>
+                        <div>· <b>沉浸式翻译</b>：选「自定义」OpenAI，API 地址填 Base URL</div>
+                        <div className="mt-1.5">模型名有 <code>gpt-6.2-sol</code>（便宜）、<code>gpt-6.1-sol</code>、<code>gpt-6-astra</code>、<code>gpt-6.2-astra</code>（较强但贵）</div>
+                    </div>
+                </CardContent>
+            </Card>
+
             {/* 额度卡片：原始计费单位 ÷ 1e9 显示为元 */}
             <div className="mb-6 grid gap-4 sm:grid-cols-3">
                 <Card>
@@ -320,6 +350,17 @@ export function UserTokens() {
                             {copied ? "已复制" : "复制"}
                         </Button>
                     </div>
+                    <div className="rounded-md border bg-muted/40 p-3 text-xs leading-relaxed">
+                        <div className="mb-1 font-medium">接口地址填这个</div>
+                        <div className="flex items-center gap-2">
+                            <code className="min-w-0 flex-1 select-all break-all">
+                                {window.location.origin}/v1
+                            </code>
+                        </div>
+                        <div className="mt-1.5 text-muted-foreground">
+                            两者都填好后就能用了。地址末尾的 /v1 若与客户端自带的重复，只填域名即可。
+                        </div>
+                    </div>
                     <DialogFooter>
                         <Button type="button" variant="outline" onClick={() => {
                             setCreatedToken(null);
@@ -361,5 +402,52 @@ export function UserTokens() {
                 </DialogContent>
             </Dialog>
         </PageContainer>
+    );
+}
+
+// 一行「标签 + 值 + 复制按钮」，用于展示 Base URL 这类需要照抄的值
+function EndpointRow({
+    label,
+    value,
+    hint,
+    isPlaceholder = false,
+}: {
+    label: string;
+    value: string;
+    hint?: string;
+    isPlaceholder?: boolean;
+}) {
+    const [copied, setCopied] = useState(false);
+
+    const handleCopy = async () => {
+        try {
+            await navigator.clipboard.writeText(value);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 2000);
+        } catch {
+            // 剪贴板不可用时保持原文可选，用户手动复制
+        }
+    };
+
+    return (
+        <div>
+            <div className="mb-1 text-xs font-medium text-muted-foreground">{label}</div>
+            <div className="flex items-center gap-2">
+                <code
+                    className={`min-w-0 flex-1 select-all break-all rounded-md border px-3 py-2 text-xs ${
+                        isPlaceholder ? "bg-muted/40 text-muted-foreground" : "bg-muted"
+                    }`}
+                >
+                    {value}
+                </code>
+                {!isPlaceholder && (
+                    <Button type="button" size="sm" variant={copied ? "success" : "outline"} onClick={handleCopy}>
+                        <Copy className="h-3.5 w-3.5" />
+                        {copied ? "已复制" : "复制"}
+                    </Button>
+                )}
+            </div>
+            {hint && <div className="mt-1 text-xs text-muted-foreground">{hint}</div>}
+        </div>
     );
 }

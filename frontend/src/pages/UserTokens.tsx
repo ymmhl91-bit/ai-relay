@@ -186,7 +186,7 @@ export function UserTokens() {
                     </CardHeader>
                     <CardContent>
                         <div className="text-2xl font-bold">
-                            {usage ? formatQuota(usage.totalQuota) : "…"}
+                            {usage ? formatQuota(usage.quotaTotal) : "…"}
                         </div>
                     </CardContent>
                 </Card>
@@ -196,7 +196,7 @@ export function UserTokens() {
                     </CardHeader>
                     <CardContent>
                         <div className="text-2xl font-bold">
-                            {usage ? formatQuota(usage.used) : "…"}
+                            {usage ? formatQuota(usage.usedTotal) : "…"}
                         </div>
                     </CardContent>
                 </Card>

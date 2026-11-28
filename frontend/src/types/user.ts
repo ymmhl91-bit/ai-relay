@@ -8,6 +8,7 @@ export interface User {
     role: string;
     // 原始计费单位，1 元 = 1e9
     quotaTotal: number;
+    // 注意：/api/user/me 不返回已用量，只能从 /api/user/usage 取 usedTotal
     quotaUsed?: number;
 }
 
@@ -39,10 +40,16 @@ export interface CreatedUserToken {
 }
 
 // 用量汇总（GET /api/user/usage）
+// 注意：字段名与后端 myUsage 的响应体严格一致，勿改成 totalQuota/used
 export interface UserUsage {
-    totalQuota: number;
-    used: number;
+    /** 账号总额度（原始计费单位）；-1 表示无限 */
+    quotaTotal: number;
+    /** 已用累计（原始计费单位） */
+    usedTotal: number;
+    /** 剩余 = quotaTotal - usedTotal；无限额度时为 -1 */
     remaining: number;
+    /** 当前账号下的 Key 数量 */
+    tokenCount: number;
 }
 
 // 单用户 Key 数量上限（后端硬限制，超出返回 400）

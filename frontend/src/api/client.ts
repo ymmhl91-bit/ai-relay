@@ -18,6 +18,8 @@ import {
   UserToken,
   CreatedUserToken,
   UserUsage,
+  InviteCode,
+  InviteCodeUpsertPayload,
 } from '@/types'
 import { clearAdminCredentials } from '@/lib/admin-auth'
 import i18n, { getCurrentLanguage } from '@/i18n'
@@ -476,5 +478,24 @@ export const apiClient = {
   userUsage: () =>
     request<ApiResponse<UserUsage>>('/api/user/usage', { method: 'GET' }, {
       skipUnauthorizedHandler: true,
+    }),
+
+  // ===== 管理员侧邀请码管理 =====
+  listInviteCodes: () =>
+    request<ApiResponse<InviteCode[]>>('/api/admin/invite', { method: 'GET' }),
+
+  // code 为空字符串时由后端自动生成随机码
+  upsertInviteCode: (code: string, payload: InviteCodeUpsertPayload) =>
+    request<ApiResponse<InviteCode>>(
+      `/api/admin/invite/${encodeURIComponent(code)}`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  deleteInviteCode: (code: string) =>
+    request<ApiResponse>(`/api/admin/invite/${encodeURIComponent(code)}`, {
+      method: 'DELETE',
     }),
 }

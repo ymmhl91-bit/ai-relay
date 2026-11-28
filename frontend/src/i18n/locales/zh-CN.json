@@ -50,6 +50,7 @@
     "channels": "渠道管理",
     "tokens": "令牌管理",
     "pricing": "定价管理",
+    "invites": "邀请码",
     "usageLogs": "使用日志",
     "apiTest": "操练场",
     "settings": "系统设置",

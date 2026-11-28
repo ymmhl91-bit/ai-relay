@@ -266,3 +266,6 @@ export type TestResponse = JsonTestResponse | AudioTestResponse
 
 // 用户侧类型（注册 / 登录 / 我的 Key）
 export * from './user'
+
+// 邀请码（管理员）
+export * from './invite'

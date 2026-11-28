@@ -15,6 +15,7 @@ import { Pricing } from "./pages/Pricing";
 import { ApiTest } from "./pages/ApiTest";
 import { NotFound } from "./pages/NotFound";
 import { SystemSettings } from "./pages/SystemSettings";
+import { InviteCodes } from "./pages/InviteCodes";
 import { UserLogin } from "./pages/UserLogin";
 import { UserRegister } from "./pages/UserRegister";
 import { UserTokens } from "./pages/UserTokens";
@@ -176,6 +177,14 @@ function App() {
               element={
                 <ProtectedRoute>
                   <Pricing />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/invites"
+              element={
+                <ProtectedRoute>
+                  <InviteCodes />
                 </ProtectedRoute>
               }
             />

@@ -17,6 +17,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   SlidersHorizontal,
+  Ticket,
   Zap,
 } from "lucide-react";
 import { useAuthStore } from "@/store/auth";
@@ -45,6 +46,7 @@ const navItemDefs: NavItem[] = [
   { titleKey: "sidebar.channels", href: "/channels", icon: LinkIcon, group: "management" },
   { titleKey: "sidebar.tokens", href: "/tokens", icon: Key, group: "management" },
   { titleKey: "sidebar.pricing", href: "/pricing", icon: DollarSign, group: "management" },
+  { titleKey: "sidebar.invites", href: "/invites", icon: Ticket, group: "management" },
   { titleKey: "sidebar.usageLogs", href: "/usage-logs", icon: FileText, group: "tools" },
   { titleKey: "sidebar.apiTest", href: "/api-test", icon: TestTube2, group: "tools" },
   { titleKey: "sidebar.settings", href: "/settings", icon: SlidersHorizontal, group: "system" },

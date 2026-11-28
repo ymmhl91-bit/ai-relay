@@ -42,6 +42,15 @@ import {
     RedemptionDeleteEndpoint,
 } from "./redemption_api"
 import {
+    InviteRewardGetEndpoint,
+    InviteRewardUpdateEndpoint,
+} from "./invite_reward_api"
+import {
+    AnnouncementListEndpoint,
+    AnnouncementUpsertEndpoint,
+    AnnouncementDeleteEndpoint,
+} from "./announcement_api"
+import {
     AdminUserListEndpoint,
     AdminUserUpdateEndpoint,
     AdminUserPasswordEndpoint,
@@ -132,6 +141,15 @@ api.delete("/api/admin/token/:key", TokenDeleteEndpoint)
 api.get("/api/admin/invite", InviteListEndpoint)
 api.post("/api/admin/invite/:code", InviteUpsertEndpoint)
 api.delete("/api/admin/invite/:code", InviteDeleteEndpoint)
+
+// 邀请返利全局配置（用户侧 v3）
+api.get("/api/admin/invite/rewards", InviteRewardGetEndpoint)
+api.post("/api/admin/invite/rewards", InviteRewardUpdateEndpoint)
+
+// 公告管理（用户侧 v3）
+api.get("/api/admin/announcement", AnnouncementListEndpoint)
+api.post("/api/admin/announcement", AnnouncementUpsertEndpoint)
+api.delete("/api/admin/announcement/:id", AnnouncementDeleteEndpoint)
 
 // 兑换码管理路由（用户侧 v2）
 api.get("/api/admin/redemption", RedemptionListEndpoint)

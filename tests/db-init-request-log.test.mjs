@@ -107,5 +107,55 @@ console.log(typeOk
   : `FAIL  类型异常: ${JSON.stringify(redeemTypes)}`);
 typeOk ? pass++ : fail++;
 
+// ===== v3：invite_record / announcement / announcement_read 必须在初始化 SQL 里 =====
+const v3Tables = {
+  invite_record: ['id','invite_code','inviter_user_id','invitee_user_id',
+    'invitee_email','reward_inviter','reward_invitee','created_at'],
+  announcement: ['id','title','body','force_popup','published','published_at',
+    'created_by','created_at','updated_at'],
+  announcement_read: ['announcement_id','user_id','read_at'],
+};
+
+for (const [table, expected] of Object.entries(v3Tables)) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all().map(r => r.name);
+  const missing = expected.filter(c => !cols.includes(c));
+  console.log(missing.length === 0
+    ? `PASS  ${table} 建表成功，${cols.length} 列齐全`
+    : `FAIL  ${table} 缺列: ${missing.join(',')}`);
+  missing.length === 0 ? pass++ : fail++;
+}
+
+// v3 关键索引：invite_record(invitee) 唯一 —— 防重放的第二道闸
+const v3Idx = db.prepare(
+  "SELECT name FROM sqlite_master WHERE type='index' AND name IN ('idx_invite_record_invitee','idx_invite_record_inviter','idx_announcement_published')"
+).all().map(r => r.name);
+const v3IdxOk = ['idx_invite_record_invitee','idx_invite_record_inviter','idx_announcement_published']
+  .every(name => v3Idx.includes(name));
+console.log(v3IdxOk ? 'PASS  v3 三个索引齐全' : `FAIL  缺 v3 索引: ${v3Idx.join(',')}`);
+v3IdxOk ? pass++ : fail++;
+
+// invite_record 唯一约束真的生效：同一 invitee 插两次必须失败
+db.exec(`INSERT INTO invite_record (invite_code, inviter_user_id, invitee_user_id, invitee_email) VALUES ('C1','inv1','invitee1','a@b.c')`);
+let dupThrew = false;
+try {
+  db.exec(`INSERT INTO invite_record (invite_code, inviter_user_id, invitee_user_id, invitee_email) VALUES ('C1','inv1','invitee1','a@b.c')`);
+} catch {
+  dupThrew = true;
+}
+console.log(dupThrew ? 'PASS  invite_record 同一被邀请人不能重复入账' : 'FAIL  唯一约束未生效');
+dupThrew ? pass++ : fail++;
+
+// announcement_read 主键去重：同一 (公告,用户) 插两次必须失败
+db.exec(`INSERT INTO announcement (title, body) VALUES ('t','b')`);
+db.exec(`INSERT INTO announcement_read (announcement_id, user_id) VALUES (1, 'u1')`);
+let readDupThrew = false;
+try {
+  db.exec(`INSERT INTO announcement_read (announcement_id, user_id) VALUES (1, 'u1')`);
+} catch {
+  readDupThrew = true;
+}
+console.log(readDupThrew ? 'PASS  announcement_read 主键去重生效' : 'FAIL  已读主键未去重');
+readDupThrew ? pass++ : fail++;
+
 console.log(`\n=== TOTAL: ${pass} PASS, ${fail} FAIL ===`);
 process.exit(fail === 0 ? 0 : 1);

@@ -8,11 +8,17 @@ import {
     getUserSessionTokenFromRequest,
     setUserSessionCookie,
 } from "./session";
+import { getInviteRewardConfig } from "./invite_config";
 
 /**
  * 用户体系 - 注册 / 登录 / 登出 / 当前用户
  *
  * 所有身份信息只来自会话（Cookie），绝不从请求体或 URL 参数读取。
+ *
+ * v3 变更（USER_V3_INVITE_ANNOUNCEMENT_CONTRACT.md 第 3 节）：
+ * - 新用户默认额度改为 0
+ * - 赠送额度按邀请码来源解析：管理员码用 signup_bonus，用户码用全局配置
+ * - 走用户码注册时给邀请者发返利，并落一条 invite_record
  */
 
 // 简单的邮箱格式校验，够用即可，不做 RFC 全量匹配
@@ -25,18 +31,13 @@ const MAX_EMAIL_LENGTH = 254;
 /**
  * 新用户默认额度（原始计费单位）
  *
- * 换算：花费 = token 数 × 单价 × (BILLING_RAW_SCALE / LEGACY_BILLING_SCALE)
- * 即 token 数 × 单价 × 1000。
- * 定价按「每 M token 的人民币 × 1000」写入原始单位，例如 0.18 元/M → 180。
+ * v3 起改为 0：不再有任何「注册即送」。
+ * 所有额度只能来自三处：邀请码赠送、邀请返利、兑换码。
  *
- * 当前取值 5_000_000_000 对应 5 元额度：
- *   - 全输入（sol 0.18 元/M）：约 27,777,777 token
- *   - 全输出（sol 4 元/M）：约 1,250,000 token
- *   - 输入输出 9:1 混合：约 2,000,000 token
- *
- * 0 表示完全不能用，-1 表示无限（见 ApiTokenData.total_quota 的约定）。
+ * 换算：花费 = token 数 × 单价 × 1000（BILLING_RAW_SCALE / LEGACY_BILLING_SCALE）。
+ * 0 表示不能用任何付费模型；-1 表示无限。
  */
-export const DEFAULT_NEW_USER_QUOTA = 5_000_000_000;
+export const DEFAULT_NEW_USER_QUOTA = 0;
 
 // 对外返回的用户对象：绝不包含 password_hash
 const toPublicUser = (user: UserRow) => {
@@ -65,6 +66,22 @@ type RegisterBody = {
     inviteCode?: unknown;
     displayName?: unknown;
 };
+
+type InviteRow = {
+    code: string;
+    max_uses: number | null;
+    used_count: number | null;
+    expires_at: string | null;
+    owner_user_id: string | null;
+    signup_bonus: number | null;
+};
+
+// 邀请码的有效性条件：名额未用尽 + 未过期。INSERT / UPDATE 共用同一份 SQL 片段，
+// 保证两处判断完全一致（否则可能出现「用户建了但计数没加」）。
+const INVITE_GUARD = `
+    used_count < max_uses
+    AND (expires_at IS NULL OR expires_at = '' OR julianday(expires_at) > julianday('now'))
+`;
 
 // 注册：邀请码 + 邮箱 + 密码，成功后不自动登录
 export const registerEndpoint = async (c: Context<HonoCustomType>) => {
@@ -98,8 +115,9 @@ export const registerEndpoint = async (c: Context<HonoCustomType>) => {
 
     // 邀请码先做一次可读性校验，减少无谓的哈希计算
     const invite = await c.env.DB.prepare(
-        `SELECT code, max_uses, used_count, expires_at FROM invite_code WHERE code = ?`
-    ).bind(inviteCode).first<Pick<InviteCodeRow, "code" | "max_uses" | "used_count" | "expires_at">>();
+        `SELECT code, max_uses, used_count, expires_at, owner_user_id, signup_bonus
+         FROM invite_code WHERE code = ?`
+    ).bind(inviteCode).first<InviteRow>();
 
     if (!invite) {
         return fail(c, "邀请码无效或已用尽", 400);
@@ -116,6 +134,42 @@ export const registerEndpoint = async (c: Context<HonoCustomType>) => {
         }
     }
 
+    // ===== 解析邀请码归属（契约 1.2 / 2.3）=====
+    const inviterUserId = invite.owner_user_id || null;
+    const isUserInvite = Boolean(inviterUserId);
+
+    // 管理员码：赠送额度用码上配置，缺省 0；用户码：用全局配置
+    const rewardConfig = await getInviteRewardConfig(c);
+
+    let newUserQuota = 0;
+    let inviterReward = 0;
+
+    if (isUserInvite) {
+        // 用户码：查邀请者状态，并禁止自邀请
+        const inviter = await c.env.DB.prepare(
+            `SELECT id, email, status FROM users WHERE id = ?`
+        ).bind(inviterUserId).first<{ id: string; email: string; status: string }>();
+
+        if (!inviter) {
+            // 邀请者账号已不存在：邀请码失效，按无效处理
+            return fail(c, "邀请码无效或已用尽", 400);
+        }
+
+        if (inviter.email.trim().toLowerCase() === email) {
+            return fail(c, "不能使用自己的邀请码注册", 400);
+        }
+
+        newUserQuota = rewardConfig.newUserRewardRaw;
+        // 邀请者被停用则不发返利（防止「先刷一批再被封」）
+        inviterReward = inviter.status === "active" ? rewardConfig.inviterRewardRaw : 0;
+    } else {
+        // 管理员码：只按码上配置赠送，不发邀请返利
+        newUserQuota = typeof invite.signup_bonus === "number" && invite.signup_bonus >= 0
+            ? Math.round(invite.signup_bonus)
+            : 0;
+        inviterReward = 0;
+    }
+
     const existing = await c.env.DB.prepare(
         `SELECT id FROM users WHERE email = ?`
     ).bind(email).first<{ id: string }>();
@@ -128,13 +182,8 @@ export const registerEndpoint = async (c: Context<HonoCustomType>) => {
     const userId = crypto.randomUUID();
     const displayName = displayNameRaw || email.split("@")[0];
 
-    // 用户插入与邀请码计数放在同一个 batch（D1 batch 是事务）：
+    // 第一个 batch：建用户 + 核销邀请名额。
     // 插入语句自带邀请码有效性条件，条件不成立则不插入；邮箱冲突会抛错并整体回滚。
-    const inviteGuard = `
-        used_count < max_uses
-        AND (expires_at IS NULL OR expires_at = '' OR julianday(expires_at) > julianday('now'))
-    `;
-
     let insertChanges = 0;
     try {
         const [insertResult] = await c.env.DB.batch([
@@ -144,13 +193,13 @@ export const registerEndpoint = async (c: Context<HonoCustomType>) => {
                  )
                  SELECT ?1, ?2, ?3, ?4, 'user', 'active', ?6, ?5
                  WHERE EXISTS (
-                     SELECT 1 FROM invite_code WHERE code = ?5 AND ${inviteGuard}
+                     SELECT 1 FROM invite_code WHERE code = ?5 AND ${INVITE_GUARD}
                  )`
-            ).bind(userId, email, displayName, passwordHash, inviteCode, DEFAULT_NEW_USER_QUOTA),
+            ).bind(userId, email, displayName, passwordHash, inviteCode, newUserQuota),
             c.env.DB.prepare(
                 `UPDATE invite_code
                  SET used_count = used_count + 1, updated_at = datetime('now')
-                 WHERE code = ?1 AND ${inviteGuard}`
+                 WHERE code = ?1 AND ${INVITE_GUARD}`
             ).bind(inviteCode),
         ]);
 
@@ -165,13 +214,55 @@ export const registerEndpoint = async (c: Context<HonoCustomType>) => {
         return fail(c, "邀请码无效或已用尽", 400);
     }
 
+    // ===== 第二个 batch：发返利 + 落邀请记录 =====
+    //
+    // 为什么必须拆成两个 batch：D1 batch 内的语句互相看不到 meta.changes，
+    // 没法在同一个 batch 里用「上一条是否插入成功」作为后续语句的条件。
+    //
+    // 代价：极小概率下第二段失败会出现「用户注册成功但邀请者没拿到奖励」。
+    // 这个降级方向是有意选的——宁可少给邀请者 1.5 元，
+    // 也不能出现「用户没注册成功却把奖励发了」。
+    if (isUserInvite && inviterUserId) {
+        try {
+            const statements = [];
+
+            if (inviterReward > 0) {
+                statements.push(
+                    c.env.DB.prepare(
+                        `UPDATE users
+                         SET quota_total = quota_total + ?, updated_at = datetime('now')
+                         WHERE id = ? AND quota_total != -1`
+                    ).bind(inviterReward, inviterUserId)
+                );
+            }
+
+            // invitee_user_id 唯一索引是第二道防重放
+            statements.push(
+                c.env.DB.prepare(
+                    `INSERT OR IGNORE INTO invite_record (
+                        invite_code, inviter_user_id, invitee_user_id, invitee_email,
+                        reward_inviter, reward_invitee
+                     ) VALUES (?, ?, ?, ?, ?, ?)`
+                ).bind(
+                    inviteCode, inviterUserId, userId, email,
+                    inviterReward, newUserQuota
+                )
+            );
+
+            await c.env.DB.batch(statements);
+        } catch (error) {
+            // 返利失败不影响用户已注册的事实，只在日志里留痕
+            console.error("Failed to grant invite reward (user registered):", error);
+        }
+    }
+
     return c.json({
         success: true,
         data: {
             id: userId,
             email,
             displayName,
-            quotaTotal: DEFAULT_NEW_USER_QUOTA,
+            quotaTotal: newUserQuota,
         },
     });
 };

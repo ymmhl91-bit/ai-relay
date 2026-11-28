@@ -11,6 +11,8 @@ import {
     X,
     Zap,
     ChevronDown,
+    UserPlus,
+    Megaphone,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useUserAuthStore } from "@/store/user-auth";
@@ -21,6 +23,7 @@ import {
     DropdownMenuItem,
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { AnnouncementPopup } from "./AnnouncementPopup";
 
 /**
  * 用户侧布局（见 USER_FRONTEND_V2_CONTRACT.md 5.1 / 5.2）
@@ -39,6 +42,8 @@ const NAV_ITEMS: NavItem[] = [
     { label: "仪表盘", href: "/user/dashboard", icon: LayoutDashboard },
     { label: "我的 Key", href: "/user/tokens", icon: KeyRound },
     { label: "模型广场", href: "/user/models", icon: Store },
+    { label: "邀请好友", href: "/user/invite", icon: UserPlus },
+    { label: "公告", href: "/user/announcements", icon: Megaphone },
     { label: "兑换码", href: "/user/redeem", icon: Ticket },
 ];
 
@@ -48,6 +53,8 @@ const PAGE_TITLES: Array<{ prefix: string; title: string }> = [
     { prefix: "/user/tokens/new", title: "创建 Key" },
     { prefix: "/user/tokens", title: "我的 Key" },
     { prefix: "/user/models", title: "模型广场" },
+    { prefix: "/user/invite", title: "邀请好友" },
+    { prefix: "/user/announcements", title: "公告" },
     { prefix: "/user/redeem", title: "兑换码" },
     { prefix: "/user/account", title: "账号设置" },
 ];
@@ -282,6 +289,9 @@ export function UserLayout({ children }: UserLayoutProps) {
                     <div className="mx-auto w-full max-w-6xl">{children}</div>
                 </main>
             </div>
+
+            {/* 强制公告弹窗：登录后自动检测未读的强制公告，逐条弹 */}
+            <AnnouncementPopup />
         </div>
     );
 }

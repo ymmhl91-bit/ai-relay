@@ -137,6 +137,9 @@ export function InviteCodes() {
                 </Button>
             }
         >
+            {/* 邀请返利全局配置（USER_V3_INVITE_ANNOUNCEMENT_CONTRACT.md 4.2） */}
+            <InviteRewardCard />
+
             {/* 概览 */}
             <div className="mb-6 grid gap-4 sm:grid-cols-3">
                 <Card>
@@ -368,5 +371,113 @@ export function InviteCodes() {
                 </DialogContent>
             </Dialog>
         </PageContainer>
+    );
+}
+
+/**
+ * 邀请返利全局配置卡片
+ *
+ * 两个金额影响的是「普通用户邀请码」注册时的发放金额。
+ * 管理员邀请码的赠送额度在各自的码上设置（signup_bonus），不走这里。
+ */
+function InviteRewardCard() {
+    const { addToast } = useToast();
+    const queryClient = useQueryClient();
+
+    const [newUserYuan, setNewUserYuan] = useState("");
+    const [inviterYuan, setInviterYuan] = useState("");
+
+    const rewardQuery = useQuery({
+        queryKey: ["admin-invite-rewards"],
+        queryFn: async () => {
+            const response = await apiClient.getInviteRewards();
+            return response.data ?? null;
+        },
+    });
+
+    const rewards = rewardQuery.data;
+
+    // 从后端拿到值后填进输入框（只在首次或刷新后填，避免覆盖用户正在编辑的内容）
+    const [seeded, setSeeded] = useState(false);
+    if (rewards && !seeded) {
+        setNewUserYuan(String(rewards.newUserRewardYuan));
+        setInviterYuan(String(rewards.inviterRewardYuan));
+        setSeeded(true);
+    }
+
+    const saveMutation = useMutation({
+        mutationFn: async () => {
+            const newUser = Number(newUserYuan);
+            const inviter = Number(inviterYuan);
+            if (!Number.isFinite(newUser) || newUser < 0) {
+                throw new Error("被邀请人奖励必须是非负数");
+            }
+            if (!Number.isFinite(inviter) || inviter < 0) {
+                throw new Error("邀请者奖励必须是非负数");
+            }
+            const response = await apiClient.updateInviteRewards(newUser, inviter);
+            if (!response.success) {
+                throw new Error(response.message || "保存失败");
+            }
+            return response;
+        },
+        onSuccess: () => {
+            addToast("返利金额已更新", "success");
+            queryClient.invalidateQueries({ queryKey: ["admin-invite-rewards"] });
+            // 用户侧规则展示也要跟着变
+            queryClient.invalidateQueries({ queryKey: ["user-invite"] });
+        },
+        onError: (error) => {
+            addToast(error instanceof Error ? error.message : "保存失败", "error");
+        },
+    });
+
+    return (
+        <Card className="mb-6 border-primary/30">
+            <CardHeader className="pb-3">
+                <CardTitle className="text-base">邀请返利金额</CardTitle>
+                <p className="text-xs text-muted-foreground">
+                    用户用自己邀请码拉人注册时的发放金额。管理员邀请码的赠送额度在各自的码上设置，不在这里。
+                </p>
+            </CardHeader>
+            <CardContent>
+                <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto]">
+                    <div className="space-y-1.5">
+                        <Label htmlFor="rewardNewUser" className="text-xs">被邀请人获得（元）</Label>
+                        <Input
+                            id="rewardNewUser"
+                            type="number"
+                            min={0}
+                            step="0.01"
+                            value={newUserYuan}
+                            onChange={(e) => setNewUserYuan(e.target.value)}
+                        />
+                    </div>
+                    <div className="space-y-1.5">
+                        <Label htmlFor="rewardInviter" className="text-xs">邀请者获得（元）</Label>
+                        <Input
+                            id="rewardInviter"
+                            type="number"
+                            min={0}
+                            step="0.01"
+                            value={inviterYuan}
+                            onChange={(e) => setInviterYuan(e.target.value)}
+                        />
+                    </div>
+                    <div className="flex items-end">
+                        <Button
+                            variant="outline"
+                            onClick={() => saveMutation.mutate()}
+                            disabled={saveMutation.isPending}
+                        >
+                            {saveMutation.isPending ? "保存中…" : "保存"}
+                        </Button>
+                    </div>
+                </div>
+                <p className="mt-2 text-[11px] text-muted-foreground">
+                    填入 0 表示不发奖励。修改后只影响之后的注册，已发放的不回收。
+                </p>
+            </CardContent>
+        </Card>
     );
 }

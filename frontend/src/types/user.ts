@@ -185,3 +185,84 @@ export interface RedeemResult {
 
 // 单用户 Key 数量上限（后端硬限制，超出返回 400）
 export const USER_TOKEN_LIMIT = 5;
+
+// ===== v3：邀请返利（GET /api/user/invite）=====
+
+export interface MyInviteRules {
+    /** 邀请一人，邀请者到账（原始单位） */
+    inviterRewardRaw: number;
+    /** 邀请一人，被邀请人到账（原始单位） */
+    inviteeRewardRaw: number;
+}
+
+export interface MyInviteCode {
+    code: string;
+    maxUses: number;
+    usedCount: number;
+    expiresAt: string | null;
+    note: string;
+    createdAt: string;
+}
+
+export interface MyInviteRecord {
+    /** 已打码：a***@example.com */
+    email: string;
+    rewardRaw: number;
+    createdAt: string;
+}
+
+export interface MyInviteData {
+    rules: MyInviteRules;
+    /** null 表示还没建过邀请码 */
+    code: MyInviteCode | null;
+    invited: MyInviteRecord[];
+    totalRewardRaw: number;
+}
+
+export interface CreateInviteParams {
+    max_uses?: number;
+    expires_at?: string | null;
+    note?: string;
+}
+
+// ===== v3：公告（GET /api/user/announcement）=====
+
+export interface UserAnnouncement {
+    id: number;
+    title: string;
+    body: string;
+    forcePopup: boolean;
+    publishedAt: string;
+    /** 当前用户是否已读 */
+    read: boolean;
+}
+
+// ===== v3：管理端 =====
+
+export interface InviteRewardConfig {
+    newUserRewardRaw: number;
+    newUserRewardYuan: number;
+    inviterRewardRaw: number;
+    inviterRewardYuan: number;
+}
+
+export interface AdminAnnouncement {
+    id: number;
+    title: string;
+    body: string;
+    forcePopup: boolean;
+    published: boolean;
+    publishedAt: string | null;
+    createdBy: string;
+    createdAt: string;
+    updatedAt: string;
+}
+
+export interface AdminAnnouncementPayload {
+    id?: number;
+    title: string;
+    body: string;
+    force_popup?: boolean;
+    published?: boolean;
+    published_at?: string | null;
+}

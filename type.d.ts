@@ -214,6 +214,9 @@ type InviteCodeRow = BaseDbRow & {
     used_count: number;
     expires_at: string | null;
     note: string;
+    // v3 新增列（运行时迁移补上，老数据为 NULL）
+    owner_user_id?: string | null;
+    signup_bonus?: number | null;
 };
 
 // user_session 表的行结构

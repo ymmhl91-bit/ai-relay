@@ -24,8 +24,11 @@ import { UserDashboard } from "./pages/user/UserDashboard";
 import { UserModelSquare } from "./pages/user/UserModelSquare";
 import { UserRedeem } from "./pages/user/UserRedeem";
 import { UserAccount } from "./pages/user/UserAccount";
+import { UserInvite } from "./pages/user/UserInvite";
+import { UserAnnouncements } from "./pages/user/UserAnnouncements";
 import { Users as UsersPage } from "./pages/Users";
 import { RequestLogs } from "./pages/RequestLogs";
+import { Announcements } from "./pages/Announcements";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -196,7 +199,8 @@ function App() {
               }
             />
             <Route path="/users" element={<ProtectedRoute><UsersPage /></ProtectedRoute>} />
-            <Route path="/logs" element={<ProtectedRoute><RequestLogs /></ProtectedRoute>} />
+              <Route path="/logs" element={<ProtectedRoute><RequestLogs /></ProtectedRoute>} />
+              <Route path="/announcements" element={<ProtectedRoute><Announcements /></ProtectedRoute>} />
             <Route
               path="/settings"
               element={
@@ -246,6 +250,22 @@ function App() {
               element={
                 <UserProtectedRoute>
                   <UserRedeem />
+                </UserProtectedRoute>
+              }
+            />
+            <Route
+              path="/user/invite"
+              element={
+                <UserProtectedRoute>
+                  <UserInvite />
+                </UserProtectedRoute>
+              }
+            />
+            <Route
+              path="/user/announcements"
+              element={
+                <UserProtectedRoute>
+                  <UserAnnouncements />
                 </UserProtectedRoute>
               }
             />

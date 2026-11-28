@@ -22,6 +22,12 @@ import {
   DashboardData,
   ModelSquareData,
   RedeemResult,
+  MyInviteData,
+  CreateInviteParams,
+  UserAnnouncement,
+  InviteRewardConfig,
+  AdminAnnouncement,
+  AdminAnnouncementPayload,
   InviteCode,
   InviteCodeUpsertPayload,
   AdminUser,
@@ -527,6 +533,68 @@ export const apiClient = {
     }, {
       skipUnauthorizedHandler: true,
     }),
+
+  // ===== v3：邀请返利 =====
+  myInvite: () =>
+    request<ApiResponse<MyInviteData>>('/api/user/invite', { method: 'GET' }, {
+      skipUnauthorizedHandler: true,
+    }),
+
+  createMyInvite: (params: CreateInviteParams = {}) =>
+    request<ApiResponse>('/api/user/invite', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    }, {
+      skipUnauthorizedHandler: true,
+    }),
+
+  updateMyInvite: (params: CreateInviteParams) =>
+    request<ApiResponse>('/api/user/invite', {
+      method: 'PATCH',
+      body: JSON.stringify(params),
+    }, {
+      skipUnauthorizedHandler: true,
+    }),
+
+  // ===== v3：公告 =====
+  userAnnouncements: () =>
+    request<ApiResponse<{ items: UserAnnouncement[] }>>('/api/user/announcement', {
+      method: 'GET',
+    }, {
+      skipUnauthorizedHandler: true,
+    }),
+
+  markAnnouncementRead: (id: number) =>
+    request<ApiResponse>(`/api/user/announcement/${id}/read`, {
+      method: 'POST',
+    }, {
+      skipUnauthorizedHandler: true,
+    }),
+
+  // ===== v3：管理端 =====
+  getInviteRewards: () =>
+    request<ApiResponse<InviteRewardConfig>>('/api/admin/invite/rewards', { method: 'GET' }),
+
+  updateInviteRewards: (newUserYuan: number, inviterYuan: number) =>
+    request<ApiResponse<InviteRewardConfig>>('/api/admin/invite/rewards', {
+      method: 'POST',
+      body: JSON.stringify({
+        new_user_reward_yuan: newUserYuan,
+        inviter_reward_yuan: inviterYuan,
+      }),
+    }),
+
+  listAdminAnnouncements: () =>
+    request<ApiResponse<AdminAnnouncement[]>>('/api/admin/announcement', { method: 'GET' }),
+
+  upsertAnnouncement: (payload: AdminAnnouncementPayload) =>
+    request<ApiResponse<AdminAnnouncement>>('/api/admin/announcement', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteAnnouncement: (id: number) =>
+    request<ApiResponse>(`/api/admin/announcement/${id}`, { method: 'DELETE' }),
 
   // ===== 管理员侧邀请码管理 =====
   listInviteCodes: () =>

@@ -24,6 +24,10 @@ const generateInviteCode = (): string => {
 };
 
 const toInviteView = (row: InviteCodeRow) => {
+    const bonusRaw = typeof row.signup_bonus === "number" && row.signup_bonus >= 0
+        ? Math.round(row.signup_bonus)
+        : null;
+
     return {
         code: row.code,
         createdBy: row.created_by,
@@ -31,6 +35,10 @@ const toInviteView = (row: InviteCodeRow) => {
         usedCount: row.used_count,
         expiresAt: row.expires_at,
         note: row.note,
+        // v3：归属与赠送额度。ownerUserId 为 null 表示管理员码。
+        ownerUserId: row.owner_user_id ?? null,
+        signupBonusRaw: bonusRaw,
+        signupBonusYuan: bonusRaw === null ? null : bonusRaw / 1e9,
         createdAt: row.created_at,
         updatedAt: row.updated_at,
     };
@@ -72,6 +80,7 @@ type InviteUpsertBody = {
     max_uses?: unknown;
     expires_at?: unknown;
     note?: unknown;
+    signup_bonus_yuan?: unknown;
 };
 
 // 新建或更新邀请码
@@ -142,16 +151,32 @@ export class InviteUpsertEndpoint extends OpenAPIRoute {
 
         const note = typeof body.note === "string" ? body.note.trim().slice(0, MAX_NOTE_LENGTH) : "";
 
+        // 赠送额度：接口收「元」，落库转原始单位（1 元 = 1e9）。
+        // 不传则保持 NULL —— 语义是「用全局默认」，对管理员码即 0。
+        let signupBonusRaw: number | null = null;
+        if (body.signup_bonus_yuan !== undefined && body.signup_bonus_yuan !== null) {
+            const yuan = Number(body.signup_bonus_yuan);
+            if (!Number.isFinite(yuan) || yuan < 0) {
+                return c.text("signup_bonus_yuan must be a non-negative number", 400);
+            }
+            const raw = Math.round(yuan * 1e9);
+            if (raw > 1e15) {
+                return c.text("signup_bonus_yuan must not exceed 1,000,000", 400);
+            }
+            signupBonusRaw = raw;
+        }
+
         // 已存在的邀请码保留 used_count，只更新可配置字段
         await c.env.DB.prepare(
-            `INSERT INTO invite_code (code, created_by, max_uses, used_count, expires_at, note)
-             VALUES (?1, 'admin', ?2, 0, ?3, ?4)
+            `INSERT INTO invite_code (code, created_by, max_uses, used_count, expires_at, note, signup_bonus)
+             VALUES (?1, 'admin', ?2, 0, ?3, ?4, ?5)
              ON CONFLICT(code) DO UPDATE SET
                 max_uses = excluded.max_uses,
                 expires_at = excluded.expires_at,
                 note = excluded.note,
+                signup_bonus = excluded.signup_bonus,
                 updated_at = datetime('now')`
-        ).bind(code, maxUses, expiresAt, note).run();
+        ).bind(code, maxUses, expiresAt, note, signupBonusRaw).run();
 
         const row = await c.env.DB.prepare(
             `SELECT * FROM invite_code WHERE code = ?`

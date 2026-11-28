@@ -129,6 +129,39 @@ CREATE TABLE IF NOT EXISTS redemption_code (
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_redemption_code_created ON redemption_code (created_at);
+CREATE TABLE IF NOT EXISTS invite_record (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    invite_code TEXT NOT NULL,
+    inviter_user_id TEXT NOT NULL,
+    invitee_user_id TEXT NOT NULL,
+    invitee_email TEXT NOT NULL,
+    reward_inviter INTEGER NOT NULL DEFAULT 0,
+    reward_invitee INTEGER NOT NULL DEFAULT 0,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_invite_record_invitee
+    ON invite_record (invitee_user_id);
+CREATE INDEX IF NOT EXISTS idx_invite_record_inviter
+    ON invite_record (inviter_user_id, created_at);
+CREATE TABLE IF NOT EXISTS announcement (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    force_popup INTEGER NOT NULL DEFAULT 0,
+    published INTEGER NOT NULL DEFAULT 1,
+    published_at TEXT,
+    created_by TEXT NOT NULL DEFAULT 'admin',
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS announcement_read (
+    announcement_id INTEGER NOT NULL,
+    user_id TEXT NOT NULL,
+    read_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (announcement_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_announcement_published
+    ON announcement (published, published_at);
 `
 
 let dbReadyPromise: Promise<void> | null = null;

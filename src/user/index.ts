@@ -33,8 +33,10 @@ userApi.get("/me", userAuthMiddleware, meEndpoint);
 // 邀请相关接口依赖 v3 新增的两列，进入前先确保列已存在。
 // 用 promise 缓存避免并发请求重复 ALTER（D1 重复 ADD COLUMN 会报错）。
 //
-// 注意 /register 也在这条链上：注册要读 invite_code.owner_user_id 与 signup_bonus，
-// 列不存在时 SELECT 会直接报错——所以注册不能漏。
+// 为什么要把 /register 和 /invite 都挂上：
+// - /register 要读 owner_user_id 与 signup_bonus，列不存在时 SELECT 直接报错
+// - /invite 读写自己那行，同样依赖两列
+// 缺失任一入口，线上老库第一次用到就会 500。
 let inviteColumnsPromise: Promise<void> | null = null;
 
 const ensureInviteColumnsOnce = async (c: Context<HonoCustomType>): Promise<void> => {

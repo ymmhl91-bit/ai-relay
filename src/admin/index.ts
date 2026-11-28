@@ -63,6 +63,7 @@ import {
     AdminLogRetentionUpdateEndpoint,
 } from "./log_api"
 import { getSystemConfig, isTelegramSecurityEnabled } from "../system-config"
+import { ensureInviteCodeColumns } from "../user/invite_config"
 import { t } from "../i18n"
 import {
     clearAdminSessionCookie,
@@ -80,6 +81,22 @@ const PUBLIC_AUTH_ROUTES = new Set([
 
 app.use('/api/admin/*', async (c, next) => {
     await db.ensureReady(c);
+    await next();
+});
+
+// 邀请码相关的管理员接口依赖 v3 新增的两列（owner_user_id / signup_bonus）。
+// 线上老库第一次调用时必须先补列，否则 INSERT 会 500。
+// 用 promise 缓存，避免并发请求重复 ALTER（D1 重复 ADD COLUMN 会报错）。
+let adminInviteColumnsPromise: Promise<void> | null = null;
+app.use('/api/admin/invite*', async (c, next) => {
+    if (!adminInviteColumnsPromise) {
+        adminInviteColumnsPromise = ensureInviteCodeColumns(c).catch((error) => {
+            adminInviteColumnsPromise = null;
+            throw error;
+        });
+    }
+
+    await adminInviteColumnsPromise;
     await next();
 });
 

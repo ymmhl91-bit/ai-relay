@@ -154,3 +154,40 @@ Base URL 用 `window.location.origin + /v1` 拼，不写死域名。以后换域
 以后每交一件事，先问一句：**对面那个人，下一步要干什么，他手上的东西够不够。**
 
 ---
+
+## 2026-11-28 中午 11:25 · 日志没写，钱也没扣
+
+查日志为什么不落库，查了很久。表结构对、写入函数对、线上部署里也有那段代码。
+最后的问题不是日志。
+
+我复现时顺手对比了两个数字：
+
+```
+BEFORE usage: 0
+AFTER  usage: 0
+```
+
+我发的是 `stream: false` 的请求，上游返回 200，回了「Hi. What would you like to work on?」，
+**一分钱没扣。**
+
+根因在 `checkoutUsageData`：
+
+```js
+if (!contentType.includes("application/json")) return
+```
+
+上游对非流式请求也返回 `content-type: text/event-stream`，body 其实是完整 JSON。
+这一行 return 掉之后，`saveUsage` 从头到尾没被调用过——所以既没记账，也没记日志。
+
+日志「坏」只是账单「坏」的一个症状。我一开始盯着日志查，是在查影子。
+
+用户白用了一阵子。这个我得说清楚，不能自己滑过去。
+
+顺便补了 `DB_INIT_QUERIES` 里的建表语句——之前 `request_log` 是我手敲 SQL 建的，
+换库或重建就没了，这个隐患今天补上。
+
+现在的验证方式改了：不再只测「分支判断对不对」，而是 esbuild 打包真实源码、
+构造假 Response 跑一遍。7 项分支 + 6 项端到端 + 22 项建表，全 PASS。
+**以后凡是我说「修好了」，标准是：跑的是真代码，不是复述的代码。**
+
+---

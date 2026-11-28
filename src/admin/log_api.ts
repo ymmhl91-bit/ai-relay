@@ -393,7 +393,12 @@ export class AdminLogStatsEndpoint extends OpenAPIRoute {
                 cacheSupport: {
                     supportedRequests,
                     totalRequests,
-                    note: `${unsupportedRate}% 的请求上游未返回 cached_tokens`,
+                    // 0% 时别写成「0% 的请求…」，那句话读起来像「没有请求」而不是「全都支持」
+                    note: totalRequests === 0
+                        ? "暂无请求数据"
+                        : unsupportedRate === 0
+                            ? `全部 ${totalRequests} 条请求上游都返回了 cached_tokens`
+                            : `${unsupportedRate}% 的请求上游未返回 cached_tokens`,
                 },
             },
         } as CommonResponse;

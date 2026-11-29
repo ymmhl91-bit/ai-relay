@@ -183,6 +183,34 @@ export interface RedeemResult {
     message?: string;
 }
 
+// ===== 兑换码管理（管理端 /api/admin/redemption）=====
+
+export interface AdminRedemptionCode {
+    code: string;
+    /** 原始计费单位 */
+    amountRaw: number;
+    /** 元 */
+    amountYuan: number;
+    maxUses: number;
+    usedCount: number;
+    /** null = 永不过期 */
+    expiresAt: string | null;
+    note: string;
+    createdBy: string;
+    createdAt: string;
+    updatedAt: string;
+}
+
+export interface CreateRedemptionPayload {
+    /** 元；后端换算成原始单位 */
+    amount_yuan: number;
+    max_uses?: number;
+    expires_at?: string | null;
+    note?: string;
+    /** 可选：指定码面（默认后端随机生成 RD-XXXXXXXX） */
+    code?: string;
+}
+
 // 单用户 Key 数量上限（后端硬限制，超出返回 400）
 export const USER_TOKEN_LIMIT = 5;
 

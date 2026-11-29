@@ -28,6 +28,8 @@ import {
   InviteRewardConfig,
   AdminAnnouncement,
   AdminAnnouncementPayload,
+  AdminRedemptionCode,
+  CreateRedemptionPayload,
   InviteCode,
   InviteCodeUpsertPayload,
   AdminUser,
@@ -595,6 +597,21 @@ export const apiClient = {
 
   deleteAnnouncement: (id: number) =>
     request<ApiResponse>(`/api/admin/announcement/${id}`, { method: 'DELETE' }),
+
+  // ===== 兑换码管理（管理端）=====
+  listRedemptionCodes: () =>
+    request<ApiResponse<AdminRedemptionCode[]>>('/api/admin/redemption', { method: 'GET' }),
+
+  createRedemptionCode: (payload: CreateRedemptionPayload) =>
+    request<ApiResponse<AdminRedemptionCode>>('/api/admin/redemption', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteRedemptionCode: (code: string) =>
+    request<ApiResponse>(`/api/admin/redemption/${encodeURIComponent(code)}`, {
+      method: 'DELETE',
+    }),
 
   // ===== 管理员侧邀请码管理 =====
   listInviteCodes: () =>

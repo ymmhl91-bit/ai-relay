@@ -22,6 +22,7 @@ import {
   Users,
   ScrollText,
   Megaphone,
+  Gift,
 } from "lucide-react";
 import { useAuthStore } from "@/store/auth";
 import { useState } from "react";
@@ -51,6 +52,7 @@ const navItemDefs: NavItem[] = [
   { titleKey: "sidebar.tokens", href: "/tokens", icon: Key, group: "management" },
   { titleKey: "sidebar.pricing", href: "/pricing", icon: DollarSign, group: "management" },
   { titleKey: "sidebar.invites", href: "/invites", icon: Ticket, group: "management" },
+  { titleKey: "sidebar.redemptions", href: "/redemptions", icon: Gift, group: "management", label: "兑换码" },
   { titleKey: "sidebar.announcements", href: "/announcements", icon: Megaphone, group: "management", label: "公告" },
   { titleKey: "sidebar.users", href: "/users", icon: Users, group: "management", label: "用户" },
   { titleKey: "sidebar.usageLogs", href: "/usage-logs", icon: FileText, group: "tools" },

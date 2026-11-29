@@ -29,6 +29,7 @@ import { UserAnnouncements } from "./pages/user/UserAnnouncements";
 import { Users as UsersPage } from "./pages/Users";
 import { RequestLogs } from "./pages/RequestLogs";
 import { Announcements } from "./pages/Announcements";
+import { Redemptions } from "./pages/Redemptions";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -207,6 +208,7 @@ function App() {
             <Route path="/users" element={<ProtectedRoute><UsersPage /></ProtectedRoute>} />
               <Route path="/logs" element={<ProtectedRoute><RequestLogs /></ProtectedRoute>} />
               <Route path="/announcements" element={<ProtectedRoute><Announcements /></ProtectedRoute>} />
+              <Route path="/redemptions" element={<ProtectedRoute><Redemptions /></ProtectedRoute>} />
             <Route
               path="/settings"
               element={

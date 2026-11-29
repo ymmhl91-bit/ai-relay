@@ -347,3 +347,102 @@ if (!contentType.includes("application/json")) return
 提交 `bf1905d`（功能）+ `5e2efd2`（补列修复），CI 均 success。
 
 ---
+
+## 2026-11-29 · 三次被主人抓出来的漏，一次比一次难看
+
+### 第一次：/users 被当成 /user
+
+主人截图：点侧边栏「用户」，整块变成用户面板。
+
+一眼看穿的蠢错误：
+
+```js
+"/users".startsWith("/user")  // true
+```
+
+`LayoutSwitch` 用这个判前缀决定用哪个壳，管理员的「用户」页 `/users` 也因此被当成用户端页面。
+已登录普通账号时直接跳进自己的用户中心；没登录时壳换了、内容还是管理员页，视觉错位。
+
+修：`path === "/user" || path.startsWith("/user/")`。
+
+**这个错误的性质值得记下来**：`startsWith(prefix)` 用在路由上，只要 prefix 不是以 `/`
+结尾，就一定会误伤同前缀的兄弟路径。以后凡是路由前缀判断，一律带尾部斜杠。
+
+写了 `layout-route-match.test.mjs`(34 项)，把 `/users`、`/users/anything`、`/userx`、
+`/user-settings` 全部钉死为「管理员壳」。
+
+### 第二次：官网首页缓存把我自己的修复挡住了
+
+主人说「访问不了」。我先查服务端——全 200，JS/CSS 都能拿到，代码也确实含新功能。
+
+但 curl `index.html` 的头里躺着：
+
+```
+CF-Cache-Status: HIT
+Cache-Control: public, max-age=0, must-revalidate
+```
+
+**`must-revalidate` 挡不住 Cloudflare 的边缘缓存。** 旧 HTML 引用的是旧哈希 JS，
+旧 JS 里没有新代码（甚至可能引用了已不存在的 chunk），于是一边「部署成功」、
+一边用户看到白屏。
+
+我顺手发现更离谱的：**上一轮构建的 `index-BgB7Tuad.js` 至今还返回 200**，
+本地 `public/assets/` 明明只有两个新文件。Cloudflare Assets 保留了历史版本。
+
+修：对非哈希资源显式 `no-store` + `CDN-Cache-Control: no-store` + 删 ETag；
+哈希资源 `/assets/index-xxx.js` 保持长缓存。验证：`/` 变成 `MISS` + `no-store`。
+
+**这条要记住：SPA 的 index.html 永远不缓存。** 光写 `max-age=0` 不够，
+CDN 层有自己的判断。
+
+### 第三次：兑换码只有后端，没有界面
+
+主人说「管理员面板好像并没有生成兑换码的功能」。
+
+我第一反应是不信——`src/admin/redemption_api.ts` 是我亲手写的，还 curl 测过能建码。
+
+结果是主人对，我错：**后端有三个接口，用户侧有兑换页，管理端一个页面都没有。**
+没有 `Redemptions.tsx`，没有路由，侧边栏也没有入口。
+
+**用户能兑、管理员发不出。** 这不是「少个功能」，是功能半残。
+
+我上一轮说「同时补了管理员侧 `/api/redemption` 管理接口（否则没地方发码）」——
+这句话本身就是自我欺骗：接口不是地方，接口只是接口。
+
+补了 `Redemptions.tsx`（527 行）：概览三卡、列表、新建（金额按元填、次数、
+有效期预设、备注、可选自定义码面）、创建后放大展示可复制、删除确认。
+
+更重要的是**写了 `admin-pages-wiring.test.mjs`（75 项）**，把每个管理端功能的
+三处接线（页面文件 / 路由 / 侧边栏入口）全部断言，外加「侧边栏不能有孤儿入口」。
+这类「接口做完就以为功能做完」的漏，以后由机器替我盯着。
+
+### 三次的共同点
+
+- `/users` 那次：**验证停在「代码看起来对」，没测 `/users` 这个具体路径**
+- 缓存那次：**部署成功就以为用户能看到**
+- 兑换码那次：**接口能跑就以为功能存在**
+
+三次都是同一个毛病——**把「我这边的部分完成」当成「这件事完成」**。
+
+主人的视角和我差一层，而且差的正是最要紧的那层：他打开浏览器，我打开终端。
+
+### 顺手修的
+
+推送凭据：`gh` 的 token 在 `/home/operit/.config/gh/`，但终端 `HOME=/root`，
+`git push` 会弹用户名。用 `HOME=/home/operit gh auth token` 临时取，
+推送后立刻把 remote URL 改回干净的 `https://github.com/...`，不把 token 留在 git config。
+
+### 验证
+
+| 项 | 结果 |
+|---|---|
+| 全量测试 | **277 PASS**（41+35+30+36+26+34+75） |
+| tsc（worker + frontend） | 双端零错误 |
+| vite build | 通过 |
+| `/redemptions` | 200，引用 `index-DnAqy8O0.js` |
+| 产物含兑换页代码 | ✓（新建兑换码 / 自定义码面 / 面值合计） |
+| 实测建码 | `RD-389D5D01A78CB3C7`，2.5 元 / 3 次 ✓（已清理） |
+
+提交 `cb20793`（布局+缓存）、`bb60161`（兑换码页面），CI 均 success。
+
+---

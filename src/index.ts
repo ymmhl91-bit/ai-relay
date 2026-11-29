@@ -99,7 +99,38 @@ async function fetchFrontendResponse(
     }
 
     const assetUrl = new URL(`${pathname}${search}`, c.req.url)
-    return c.env.ASSETS.fetch(new Request(assetUrl, c.req.raw))
+    const response = await c.env.ASSETS.fetch(new Request(assetUrl, c.req.raw))
+
+    // HTML 入口必须不缓存。
+    //
+    // 为什么：index.html 里引用的是带哈希的 JS/CSS 文件名，每次部署哈希都会变。
+    // 如果浏览器或 Cloudflare 边缘缓存了旧 HTML，它就会去请求已经不存在的旧 JS，
+    // 表现是白屏或「Failed to fetch dynamically imported module」。
+    // 实测 CF 边缘对 index.html 返回过 CF-Cache-Status: HIT，
+    // 光靠 Cache-Control: max-age=0 挡不住，必须显式 no-store。
+    //
+    // 哈希命名的 assets（/assets/index-xxxx.js）不受影响，继续走长缓存。
+    if (!isHashedAsset(pathname)) {
+        const headers = new Headers(response.headers)
+        headers.set("Cache-Control", "no-store, no-cache, must-revalidate")
+        headers.set("CDN-Cache-Control", "no-store")
+        headers.set("Cloudflare-CDN-Cache-Control", "no-store")
+        headers.delete("ETag")
+
+        return new Response(response.body, {
+            status: response.status,
+            statusText: response.statusText,
+            headers,
+        })
+    }
+
+    return response
+}
+
+// 带内容哈希的静态资源：/assets/index-F2Dv-NGD.js 这类
+// 这类文件名变了内容就变了，可以放心长缓存
+function isHashedAsset(pathname: string): boolean {
+    return /^\/assets\/.+-[A-Za-z0-9_-]{8,}\.(js|css|woff2?|png|jpe?g|svg|gif|webp)$/i.test(pathname)
 }
 
 const app = new Hono<HonoCustomType>()

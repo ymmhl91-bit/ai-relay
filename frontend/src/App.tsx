@@ -82,11 +82,17 @@ function UserProtectedRoute({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
-// 按路径前缀切换布局：/user/* 用轻量用户壳，其余保持管理员 AppLayout 原样
+// 按路径前缀切换布局：/user 与 /user/* 用轻量用户壳，其余保持管理员 AppLayout 原样
+//
+// 注意不能用 pathname.startsWith("/user")：
+// 管理员的「用户」页是 /users，它也以 "/user" 开头，
+// 会被误判成用户端页面，导致管理员看到用户面板（且侧边栏整块换成用户菜单）。
+// 正确判据是「等于 /user」或「以 /user/ 开头」。
 function LayoutSwitch({ children }: { children: React.ReactNode }) {
   const location = useLocation();
+  const path = location.pathname;
 
-  if (location.pathname.startsWith("/user")) {
+  if (path === "/user" || path.startsWith("/user/")) {
     return <UserLayout>{children}</UserLayout>;
   }
 

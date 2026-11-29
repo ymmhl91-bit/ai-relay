@@ -35,11 +35,20 @@ export function AnnouncementPopup() {
     const listQuery = useQuery({
         queryKey: ["user-announcements"],
         queryFn: async () => {
-            const response = await apiClient.userAnnouncements();
-            return response.data?.items ?? [];
+            try {
+                const response = await apiClient.userAnnouncements();
+                return response.data?.items ?? [];
+            } catch {
+                // 公告拉取失败绝不能影响页面：未登录、网络抖动、后端 500 都走这里，
+                // 统一当作「没有公告」，静默跳过。
+                // 弹窗是附加功能，不能因为它把整个用户中心卡住。
+                return [] as UserAnnouncement[];
+            }
         },
         enabled: !initialized,
         staleTime: Infinity,
+        // 失败也不重试，避免 401 时反复打后端
+        retry: false,
     });
 
     useEffect(() => {

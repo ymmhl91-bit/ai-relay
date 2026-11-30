@@ -95,8 +95,15 @@ function ModelCard({ model }: { model: ModelSquareModel }) {
 
     return (
         <div className="rounded-lg border bg-card p-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-sm font-semibold">{model.name}</span>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+                {/* 模型名不截断：渠道前缀长的名字（如 codebuddy-cn/hy4flash）截断后
+                    同前缀模型无法区分，模型广场正是用户挑模型的入口 */}
+                <span
+                    className="min-w-0 break-all text-sm font-semibold leading-snug"
+                    title={model.name}
+                >
+                    {model.name}
+                </span>
                 {pricing.billingMode === "request" && (
                     <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-400">
                         按次计费

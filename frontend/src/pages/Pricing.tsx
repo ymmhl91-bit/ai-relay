@@ -912,23 +912,30 @@ export function Pricing() {
                   <div key={card.model} className="p-4 hover:bg-muted/30 transition-colors">
                     {/* Mobile Layout */}
                     <div className="md:hidden space-y-3">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="font-medium font-mono truncate">{card.model}</span>
-                            <span
-                              className={cn(
-                                "w-2 h-2 rounded-full flex-shrink-0",
-                                card.isCustomized ? "bg-success" : "bg-muted",
-                              )}
-                            />
-                          </div>
-                          {card.isCustomized ? (
-                            <p className="text-xs text-muted-foreground/60 mt-0.5">{formatEstimatedPricingCost(card)}</p>
-                          ) : (
-                            <p className="text-xs text-muted-foreground/60 mt-0.5">{t('common.free')}</p>
+                      {/* 模型名独占一行并允许换行完整显示：渠道前缀较长（如 codebuddy-cn/hy4flash）
+                          一旦被 truncate 截断，同前缀的模型就分不清，改价会改错对象 */}
+                      <div className="flex items-start gap-1.5">
+                        <span
+                          className="min-w-0 break-all font-mono text-sm font-medium leading-snug"
+                          title={card.model}
+                        >
+                          {card.model}
+                        </span>
+                        <span
+                          className={cn(
+                            "mt-1.5 w-2 h-2 rounded-full flex-shrink-0",
+                            card.isCustomized ? "bg-success" : "bg-muted",
                           )}
-                        </div>
+                        />
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        {card.isCustomized ? (
+                          <span className="min-w-0 break-all text-xs text-muted-foreground/60">
+                            {formatEstimatedPricingCost(card)}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-muted-foreground/60">{t('common.free')}</span>
+                        )}
                         <div className="flex flex-shrink-0">
                           {BILLING_MODE_OPTIONS.map((option) => (
                             <Button
@@ -976,11 +983,14 @@ export function Pricing() {
                     {/* Desktop Layout */}
                     <div className="hidden md:flex md:items-center md:gap-4">
                       <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="font-medium font-mono truncate">{card.model}</span>
+                        <div className="flex items-start gap-2">
+                          {/* 同样不用 truncate：模型名必须能完整读到，长名允许换行 */}
+                          <span className="min-w-0 break-all font-mono font-medium leading-snug" title={card.model}>
+                            {card.model}
+                          </span>
                           <span
                             className={cn(
-                              "w-2 h-2 rounded-full flex-shrink-0",
+                              "mt-1.5 w-2 h-2 rounded-full flex-shrink-0",
                               card.isCustomized ? "bg-success" : "bg-muted",
                             )}
                           />
@@ -989,7 +999,7 @@ export function Pricing() {
 
                       <div className="w-36 flex-shrink-0 text-center">
                         {card.isCustomized ? (
-                          <span className="block text-xs text-muted-foreground/60 truncate">
+                          <span className="block break-all text-xs text-muted-foreground/60">
                             {formatEstimatedPricingCost(card)}
                           </span>
                         ) : (

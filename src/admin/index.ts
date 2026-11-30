@@ -54,6 +54,7 @@ import {
     AdminUserListEndpoint,
     AdminUserUpdateEndpoint,
     AdminUserPasswordEndpoint,
+    AdminUserDeleteEndpoint,
 } from "./user_admin_api"
 import {
     AdminLogListEndpoint,
@@ -193,6 +194,8 @@ api.get("/api/admin/usage-logs", UsageLogSearchEndpoint)
 api.get("/api/admin/users", AdminUserListEndpoint)
 api.patch("/api/admin/users/:id", AdminUserUpdateEndpoint)
 api.post("/api/admin/users/:id/password", AdminUserPasswordEndpoint)
+// 删除用户：必须回传 confirmEmail 二次确认，见 user_admin_api.ts 的说明
+api.delete("/api/admin/users/:id", AdminUserDeleteEndpoint)
 
 // ===== 请求日志（管理员）=====
 api.get("/api/admin/logs", AdminLogListEndpoint)

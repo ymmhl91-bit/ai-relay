@@ -491,3 +491,117 @@ export class AdminUserPasswordEndpoint extends OpenAPIRoute {
         return c.json({ success: true });
     }
 }
+
+
+/**
+ * DELETE /api/admin/users/:id — 删除用户（含关联数据）
+ *
+ * 为什么需要这个接口：管理端原本只有「改额度 / 改状态 / 改密码」，没有删除。
+ * 清理测试账号只能靠直连 D1，等于把危险操作留给手工 SQL。
+ *
+ * 安全设计（三条，缺一不可）：
+ * 1. **必须回传 confirmEmail，且与库里邮箱完全一致**。
+ *    只凭 id 删除太危险——列表里一行点错就没了，而账号删掉不可恢复。
+ * 2. **不能删自己**。管理员把自己删了就没人能进后台了。
+ * 3. **关联数据同一 batch 清理**（D1 batch 是事务）：
+ *    留下孤儿 invite_record 会让邀请统计虚高，留下孤儿 api_token
+ *    会让「已删除用户」的 Key 继续能用——那是真实的安全漏洞。
+ *
+ * 不删的：request_log。日志要留痕，且它按 request 记录不按 user，
+ * 删了会让用量报表出现无法解释的缺口。
+ */
+export class AdminUserDeleteEndpoint extends OpenAPIRoute {
+    schema = {
+        tags: ["Admin API"],
+        summary: "Delete user and related data (requires confirmEmail)",
+        request: {
+            params: z.object({
+                id: z.string().describe("User id"),
+            }),
+            body: {
+                content: {
+                    "application/json": {
+                        schema: z.object({
+                            // 二次确认：必须原样回传该用户的邮箱
+                            confirmEmail: z.string(),
+                        }),
+                    },
+                },
+            },
+        },
+        responses: {
+            ...CommonSuccessfulResponse(z.object({
+                deletedUser: z.boolean(),
+                deletedTokens: z.number(),
+            })),
+            ...CommonErrorResponse,
+        },
+    };
+
+    async handle(c: Context<HonoCustomType>) {
+        const userId = (c.req.param("id") || "").trim();
+        if (!userId) {
+            return fail(c, "缺少用户 ID", 400);
+        }
+
+        let body: { confirmEmail?: unknown };
+        try {
+            body = await c.req.json();
+        } catch {
+            return fail(c, "请求体不是合法的 JSON", 400);
+        }
+
+        const confirmEmail = typeof body.confirmEmail === "string"
+            ? body.confirmEmail.trim().toLowerCase()
+            : "";
+
+        if (!confirmEmail) {
+            return fail(c, "必须回传 confirmEmail 以确认删除", 400);
+        }
+
+        const existing = await c.env.DB.prepare(
+            `SELECT id, email, role FROM users WHERE id = ?`
+        ).bind(userId).first<{ id: string; email: string; role: string }>();
+
+        if (!existing?.id) {
+            return fail(c, "用户不存在", 404);
+        }
+
+        // 二次确认：邮箱必须完全一致（大小写不敏感，邮箱本身不区分大小写）
+        if (existing.email.trim().toLowerCase() !== confirmEmail) {
+            return fail(c, "确认邮箱与目标用户不一致，拒绝删除", 400);
+        }
+
+        // 不允许删除管理员账号：后台没有「恢复管理员」的入口，
+        // 一旦删掉最后一个 admin 就永久锁死后台。
+        if (existing.role === "admin") {
+            return fail(c, "不能删除管理员账号", 400);
+        }
+
+        // 统计一下要清理的 Key 数量，返回给调用方确认副作用范围
+        const tokenCountRow = await c.env.DB.prepare(
+            `SELECT COUNT(*) AS n FROM api_token WHERE owner_user_id = ?`
+        ).bind(userId).first<{ n: number }>();
+        const deletedTokens = Math.max(0, Math.trunc(Number(tokenCountRow?.n) || 0));
+
+        // 同一 batch（事务）：先清关联，再删主记录。
+        // 顺序很重要——先删 users 会让后面的 WHERE owner_user_id = ? 失去意义。
+        await c.env.DB.batch([
+            c.env.DB.prepare(`DELETE FROM user_session WHERE user_id = ?`).bind(userId),
+            c.env.DB.prepare(`DELETE FROM api_token WHERE owner_user_id = ?`).bind(userId),
+            c.env.DB.prepare(
+                `DELETE FROM invite_code WHERE owner_user_id = ?`
+            ).bind(userId),
+            c.env.DB.prepare(
+                `DELETE FROM invite_record
+                 WHERE invitee_user_id = ? OR inviter_user_id = ?`
+            ).bind(userId, userId),
+            c.env.DB.prepare(`DELETE FROM users WHERE id = ?`).bind(userId),
+        ]);
+
+        return c.json({
+            success: true,
+            data: { deletedUser: true, deletedTokens },
+        });
+    }
+}

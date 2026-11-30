@@ -157,12 +157,18 @@ api.delete("/api/admin/token/:key", TokenDeleteEndpoint)
 
 // 邀请码管理路由
 api.get("/api/admin/invite", InviteListEndpoint)
-api.post("/api/admin/invite/:code", InviteUpsertEndpoint)
-api.delete("/api/admin/invite/:code", InviteDeleteEndpoint)
 
 // 邀请返利全局配置（用户侧 v3）
+//
+// ⚠ 顺序很重要：这两条必须放在 /api/admin/invite/:code 之前。
+// Hono 按注册顺序匹配，若 :code 在前，POST /api/admin/invite/rewards
+// 会被当成「把邀请码 rewards 改配置」，返回的是邀请码对象而不是返利配置，
+// 且完全不报错——这种静默错配极难发现。2026-11-30 实测确认过。
 api.get("/api/admin/invite/rewards", InviteRewardGetEndpoint)
 api.post("/api/admin/invite/rewards", InviteRewardUpdateEndpoint)
+
+api.post("/api/admin/invite/:code", InviteUpsertEndpoint)
+api.delete("/api/admin/invite/:code", InviteDeleteEndpoint)
 
 // 公告管理（用户侧 v3）
 api.get("/api/admin/announcement", AnnouncementListEndpoint)

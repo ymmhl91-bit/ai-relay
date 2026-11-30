@@ -23,13 +23,19 @@ import { useTranslation } from "react-i18next";
 import i18n from "@/i18n";
 
 type EditMode = "cards" | "json";
-type PricingField = "input" | "output" | "cache";
+// 缓存拆成写入/读取两个字段：上游只给一个 cached_tokens，但两类单价差很多（读价常是写价的 1/10~1/100），
+// 只留一个「缓存」框会导致管理员根本没法按官方价填，实测页面上永远是 0。
+type PricingField = "input" | "output" | "cacheWrite" | "cacheRead";
 type PricingRow = {
   model: string;
   billingMode: PricingBillingMode;
+  // 以下全部是「元 / 百万 tokens」，也就是用户在输入框里看到、填写的数字。
+  // 落库前才 ×1000 转成后端的 rate（1 元/M = 1000 rate），
+  // 与 src/billing.ts 的 calculateTokenRateCostRaw 口径保持一致。
   input: number;
   output: number;
-  cache: number;
+  cacheWrite: number;
+  cacheRead: number;
   legacyRequest: number;
 };
 type ChannelRef = {
@@ -50,6 +56,10 @@ const PRICING_INPUT_STEP = "0.000001";
 const AUTO_SAVE_DELAY_MS = 800;
 const VOLUME_ESTIMATE_INPUT_WEIGHT = 3;
 const VOLUME_ESTIMATE_OUTPUT_WEIGHT = 1;
+// 1 元 / 百万 token = 1000 个后端 rate 单位。
+// 这个数字必须与 src/billing.ts 的 calculateTokenRateCostRaw 保持一致：
+//   raw = tokens × rate  →  1M token 花费 = rate / 1e6 元 → rate = 元/M × 1000
+const RAW_RATE_SCALE = 1000;
 type SaveSource = "auto" | "manual";
 type SaveState = "idle" | "saving" | "saved" | "error" | "invalid";
 type BuildPricingRowsOptions = {
@@ -79,6 +89,14 @@ const normalizePricingBillingMode = (value: unknown): PricingBillingMode | undef
   return undefined;
 };
 
+// 后端 rate（元/M × 1000）→ 页面显示用的元/M
+const fromRawRate = (value: unknown): number =>
+  normalizePricingNumber(value, 0) / RAW_RATE_SCALE;
+
+// 页面填的元/M → 后端 rate
+const toRawRate = (value: unknown): number =>
+  normalizePricingNumber(normalizePricingNumber(value, 0) * RAW_RATE_SCALE, 0);
+
 const formatSaveTime = (value: Date | null): string => {
   if (!value) {
     return "--:--:--";
@@ -91,12 +109,18 @@ const formatSaveTime = (value: Date | null): string => {
 };
 
 const normalizePricingEntry = (pricing?: Partial<PricingModel> | null): PricingRow => {
-  const input = normalizePricingNumber(pricing?.input, 0);
-  const output = normalizePricingNumber(pricing?.output, 0);
-  const cache = normalizePricingNumber(pricing?.cache, 0);
-  const legacyRequest = normalizePricingNumber(pricing?.request, 0);
+  // 库里存的是 rate（元/M × 1000），页面显示和编辑的是元/M，所以这里统一 /1000
+  const input = normalizePricingNumber(fromRawRate(pricing?.input), 0);
+  const output = normalizePricingNumber(fromRawRate(pricing?.output), 0);
+  // 旧字段 cache 的兼容规则：它同时充当写入与读取（与后端 pricing_api 一致）
+  const legacyCache = normalizePricingNumber(fromRawRate(pricing?.cache), 0);
+  const rawWrite = normalizePricingNumber(fromRawRate(pricing?.cache_write), 0);
+  const rawRead = normalizePricingNumber(fromRawRate(pricing?.cache_read), 0);
+  const cacheWrite = rawWrite > 0 ? rawWrite : (rawRead > 0 ? 0 : legacyCache);
+  const cacheRead = rawRead > 0 ? rawRead : (rawWrite > 0 ? 0 : legacyCache);
+  const legacyRequest = normalizePricingNumber(fromRawRate(pricing?.request), 0);
   const billingMode = normalizePricingBillingMode(pricing?.billingMode);
-  const hasVisiblePricing = input > 0 || output > 0 || cache > 0;
+  const hasVisiblePricing = input > 0 || output > 0 || cacheWrite > 0 || cacheRead > 0;
 
   if (!billingMode && legacyRequest > 0 && !hasVisiblePricing) {
     return {
@@ -104,7 +128,8 @@ const normalizePricingEntry = (pricing?: Partial<PricingModel> | null): PricingR
       billingMode: "request",
       input: legacyRequest,
       output: 0,
-      cache: 0,
+      cacheWrite: 0,
+      cacheRead: 0,
       legacyRequest: 0,
     };
   }
@@ -114,7 +139,8 @@ const normalizePricingEntry = (pricing?: Partial<PricingModel> | null): PricingR
     billingMode: billingMode || "volume",
     input,
     output,
-    cache,
+    cacheWrite,
+    cacheRead,
     legacyRequest: billingMode ? 0 : legacyRequest,
   };
 };
@@ -128,33 +154,46 @@ const normalizeChannelPriority = (value: unknown): number => {
 };
 
 const sanitizePricingEntry = (pricing: PricingRow): Partial<PricingModel> | null => {
+  // 注意：这里必须把页面上的「元/M」转回后端 rate，否则保存后价格会小 1000 倍。
   const normalized = {
     billingMode: pricing.billingMode,
     input: normalizePricingNumber(pricing.input, 0),
     output: normalizePricingNumber(pricing.output, 0),
-    cache: normalizePricingNumber(pricing.cache, 0),
+    cacheWrite: normalizePricingNumber(pricing.cacheWrite, 0),
+    cacheRead: normalizePricingNumber(pricing.cacheRead, 0),
     legacyRequest: normalizePricingNumber(pricing.legacyRequest, 0),
   };
 
   const filtered: Partial<PricingModel> = {};
-  const hasVisiblePricing = normalized.input > 0 || normalized.output > 0 || normalized.cache > 0;
+  const hasVisiblePricing =
+    normalized.input > 0
+    || normalized.output > 0
+    || normalized.cacheWrite > 0
+    || normalized.cacheRead > 0;
   const shouldPreserveLegacyRequest = normalized.legacyRequest > 0;
   const isRequestMode = normalized.billingMode === "request";
 
   if (normalized.input > 0) {
-    filtered.input = normalized.input;
+    filtered.input = toRawRate(normalized.input);
   }
 
   if (normalized.output > 0) {
-    filtered.output = normalized.output;
+    filtered.output = toRawRate(normalized.output);
   }
 
-  if (normalized.cache > 0) {
-    filtered.cache = normalized.cache;
+  // 缓存写入 / 读取分别落各自的字段。
+  // 绝不能像旧版那样只写一个 cache 然后丢掉另一个：
+  // 那会让管理员在页面上填的读取价在保存后凭空消失。
+  if (normalized.cacheWrite > 0) {
+    filtered.cache_write = toRawRate(normalized.cacheWrite);
+  }
+
+  if (normalized.cacheRead > 0) {
+    filtered.cache_read = toRawRate(normalized.cacheRead);
   }
 
   if (shouldPreserveLegacyRequest) {
-    filtered.request = normalized.legacyRequest;
+    filtered.request = toRawRate(normalized.legacyRequest);
   } else if (isRequestMode || hasVisiblePricing) {
     filtered.billingMode = normalized.billingMode;
   }
@@ -197,16 +236,17 @@ const createDefaultPricingRow = (model: string, pricing?: Partial<PricingModel> 
     billingMode: normalized.billingMode,
     input: normalized.input,
     output: normalized.output,
-    cache: normalized.cache,
+    cacheWrite: normalized.cacheWrite,
+    cacheRead: normalized.cacheRead,
     legacyRequest: normalized.legacyRequest,
   };
 };
 
 const calculateEstimatedPricingCost = (
-  pricing: Pick<PricingRow, "billingMode" | "input" | "output" | "cache">,
+  pricing: Pick<PricingRow, "billingMode" | "input" | "output" | "cacheWrite" | "cacheRead">,
 ): number => {
   if (pricing.billingMode === "request") {
-    return normalizePricingNumber(pricing.input + pricing.output + pricing.cache, 0);
+    return normalizePricingNumber(pricing.input + pricing.output + pricing.cacheWrite + pricing.cacheRead, 0);
   }
 
   const blendedRate =
@@ -217,7 +257,7 @@ const calculateEstimatedPricingCost = (
 };
 
 const formatEstimatedPricingCost = (
-  pricing: Pick<PricingRow, "billingMode" | "input" | "output" | "cache">,
+  pricing: Pick<PricingRow, "billingMode" | "input" | "output" | "cacheWrite" | "cacheRead">,
 ): string => {
   const estimatedCost = calculateEstimatedPricingCost(pricing).toFixed(PRICING_DECIMALS);
   const unitLabel = pricing.billingMode === "request"
@@ -337,7 +377,12 @@ const buildPricingRows = (
 };
 
 const isCustomPricingRow = (row: PricingRow): boolean => {
-  return row.billingMode === "request" || row.input > 0 || row.output > 0 || row.cache > 0 || row.legacyRequest > 0;
+  return row.billingMode === "request"
+    || row.input > 0
+    || row.output > 0
+    || row.cacheWrite > 0
+    || row.cacheRead > 0
+    || row.legacyRequest > 0;
 };
 
 type MultiSelectAutocompleteFieldProps = {
@@ -438,7 +483,8 @@ export function Pricing() {
   }> = [
     { key: "input", label: t('pricing.fieldInput'), placeholder: "0.000000" },
     { key: "output", label: t('pricing.fieldOutput'), placeholder: "0.000000" },
-    { key: "cache", label: t('pricing.fieldCache'), placeholder: "0.000000" },
+    { key: "cacheWrite", label: t('pricing.fieldCacheWrite'), placeholder: "0.000000" },
+    { key: "cacheRead", label: t('pricing.fieldCacheRead'), placeholder: "0.000000" },
   ];
 
   const BILLING_MODE_OPTIONS = useMemo<Array<{
@@ -954,7 +1000,7 @@ export function Pricing() {
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-3 gap-2 rounded-lg bg-background/60 px-3 py-2">
+                      <div className="grid grid-cols-2 gap-2 rounded-lg bg-background/60 px-3 py-2 sm:grid-cols-4">
                         {FIELD_META.map((field) => (
                           <label key={field.key} className="flex flex-col gap-0.5 min-w-0">
                             <span className="text-xs font-medium text-muted-foreground">{field.label}</span>
@@ -1024,20 +1070,23 @@ export function Pricing() {
                         ))}
                       </div>
 
-                      {FIELD_META.map((field) => (
-                        <label key={field.key} className="flex items-center gap-1 w-32 flex-shrink-0">
-                          <span className="flex-shrink-0 text-xs font-medium text-muted-foreground">{field.label}</span>
-                          <Input
-                            type="number"
-                            min="0"
-                            step={PRICING_INPUT_STEP}
-                            value={card[field.key]}
-                            onChange={(event) => updateRow(card.model, field.key, event.target.value)}
-                            placeholder={field.placeholder}
-                            className="h-7 border-0 bg-background/60 px-2 font-mono text-sm"
-                          />
-                        </label>
-                      ))}
+                      {/* 4 个价格字段：桌面端用两行网格，避免横排挤出屏幕 */}
+                      <div className="grid w-72 flex-shrink-0 grid-cols-2 gap-x-3 gap-y-1">
+                        {FIELD_META.map((field) => (
+                          <label key={field.key} className="flex items-center gap-1 min-w-0">
+                            <span className="flex-shrink-0 text-xs font-medium text-muted-foreground">{field.label}</span>
+                            <Input
+                              type="number"
+                              min="0"
+                              step={PRICING_INPUT_STEP}
+                              value={card[field.key]}
+                              onChange={(event) => updateRow(card.model, field.key, event.target.value)}
+                              placeholder={field.placeholder}
+                              className="h-7 border-0 bg-background/60 px-2 font-mono text-sm"
+                            />
+                          </label>
+                        ))}
+                      </div>
 
                     </div>
 

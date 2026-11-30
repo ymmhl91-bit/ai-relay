@@ -263,6 +263,8 @@
     "fieldInput": "输入",
     "fieldOutput": "输出",
     "fieldCache": "缓存",
+    "fieldCacheWrite": "缓存写入",
+    "fieldCacheRead": "缓存读取",
     "billingVolume": "按量",
     "billingVolumeDesc": "输入 / 输出 / 缓存按每 M tokens 计费",
     "billingRequest": "按次",

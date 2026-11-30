@@ -263,6 +263,8 @@
     "fieldInput": "Input",
     "fieldOutput": "Output",
     "fieldCache": "Cache",
+    "fieldCacheWrite": "Cache Write",
+    "fieldCacheRead": "Cache Read",
     "billingVolume": "Volume",
     "billingVolumeDesc": "Input / Output / Cache billed per M tokens",
     "billingRequest": "Per Request",

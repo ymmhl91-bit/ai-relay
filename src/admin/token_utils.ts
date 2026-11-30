@@ -35,18 +35,47 @@ const calculateFixedCostRaw = (value: unknown): number => {
 /**
  * 解析出用于计费的缓存单价。
  *
- * 上游只给一个 cached_tokens，不区分写入/读取，无法拆分。
- * 采用折中策略：(写价 + 读价) / 2 × 0.7，在“不亏太多”与“不对朋友太狠”之间取平衡。
- * 兼容旧配置：只有 cache 时，它同时充当 write 和 read，公式退化为 cache × 0.7。
+ * 上游只给一个 cached_tokens 字段，不区分写入/读取，因此无法拆分两类 token。
+ * `cached_tokens` 在 OpenAI 协议里语义是「命中缓存、已读取的 prompt token」，
+ * 所以定价时应优先看 cache_read。
  *
- * 换算参考（元/M token）：
- *   sol  写 1   读 0.08 → (1+0.08)/2×0.7 = 0.378 元/M → 378 原始单位
- *   astra 写 4  读 0.18 → (4+0.18)/2×0.7 = 1.463 元/M → 1463 原始单位
+ * 定价口径（三档，互斥）：
+ *   1. 只配了 cache_read  → 直接用 cache_read
+ *      （这是最贴合语义的配置，绝不把写入价拉进来平均）
+ *   2. 只配了 cache_write / 旧 cache → 用该值
+ *   3. 两者都配 → 取折中 (write + read) / 2 × 0.7
+ *      因为上游不区分读写，单靠一个总量无法判断该收哪个价，
+ *      折中是「不亏太多也不对朋友太狠」的近似。
+ *
+ * 兼容旧配置：只有旧 cache 字段时，它同时充当 write 与 read，公式退化为 cache × 0.7。
+ *
+ * 换算参考（单位：rate，页面显示 = rate / 1000 元/M）：
+ *   sol  写 1000 读 80   → 两者都配：(1000+80)/2×0.7 = 378 → 0.378 元/M
+ *   astra 写 4000 读 180 → 两者都配：(4000+180)/2×0.7 = 1463 → 1.463 元/M
+ *   若只配读价 80，则直接按 80 → 0.08 元/M，不会被写入价抬高。
  */
 const resolveCacheRate = (pricing: Partial<ModelPricing>): number | undefined => {
     const legacy = typeof pricing.cache === "number" && pricing.cache > 0 ? pricing.cache : undefined;
-    const write = typeof pricing.cache_write === "number" && pricing.cache_write > 0 ? pricing.cache_write : legacy;
-    const read = typeof pricing.cache_read === "number" && pricing.cache_read > 0 ? pricing.cache_read : legacy;
+    const rawWrite = typeof pricing.cache_write === "number" && pricing.cache_write > 0
+        ? pricing.cache_write
+        : undefined;
+    const rawRead = typeof pricing.cache_read === "number" && pricing.cache_read > 0
+        ? pricing.cache_read
+        : undefined;
+
+    // 只配了读取价：按读取价计费，不参与平均。
+    // 这是最常见、也最符合 cached_tokens 语义的配置，必须能独立生效。
+    if (rawWrite === undefined && rawRead !== undefined) {
+        return rawRead;
+    }
+
+    // 只配了写入价：管理员明确填的就是这个数，按原值收，不偷偷打折。
+    if (rawWrite !== undefined && rawRead === undefined) {
+        return rawWrite;
+    }
+
+    const write = rawWrite ?? legacy;
+    const read = rawRead ?? legacy;
 
     if (write === undefined && read === undefined) {
         return undefined;

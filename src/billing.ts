@@ -34,7 +34,13 @@ export const legacyBillingAmountToRaw = (value: unknown): number => {
 };
 
 export const calculateTokenRateCostRaw = (tokens: unknown, rate: unknown): number => {
-    return normalizeRawBillingAmount(toFiniteNumber(tokens) * toFiniteNumber(rate) * LEGACY_TO_RAW_FACTOR);
+    // rate 的单位与后台定价页、用户模型广场展示口径一致：
+    //   页面显示 = rate / 1000（元 / 百万 token），即 rate = 元/M × 1000。
+    // 花费（元） = tokens × (rate / 1000) / 1e6
+    // raw = 元 × 1e9，故：
+    //   raw = tokens × rate / 1000 / 1e6 × 1e9 = tokens × rate
+    // 即这里不应再乘 LEGACY_TO_RAW_FACTOR，否则每次请求多收 1000 倍。
+    return normalizeRawBillingAmount(toFiniteNumber(tokens) * toFiniteNumber(rate));
 };
 
 export const calculateRequestCostRaw = (value: unknown): number => {

@@ -167,6 +167,13 @@ api.get("/api/admin/invite", InviteListEndpoint)
 api.get("/api/admin/invite/rewards", InviteRewardGetEndpoint)
 api.post("/api/admin/invite/rewards", InviteRewardUpdateEndpoint)
 
+// 不带 code 的创建入口：邀请码留空时由后端自动生成。
+//
+// 为什么必须单独一条：Hono 的 :code 不匹配空段，POST /api/admin/invite/ 和
+// /api/admin/invite 都会 404，handle 里那句「rawCode 为空则 generateInviteCode()」
+// 永远执行不到——页面上表现为「留空创建」直接报「请求的资源不存在」。
+// 必须排在 :code 之前，否则会被当成「把邀请码 xxx 改配置」。
+api.post("/api/admin/invite", InviteUpsertEndpoint)
 api.post("/api/admin/invite/:code", InviteUpsertEndpoint)
 api.delete("/api/admin/invite/:code", InviteDeleteEndpoint)
 

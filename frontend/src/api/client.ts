@@ -619,15 +619,21 @@ export const apiClient = {
   listInviteCodes: () =>
     request<ApiResponse<InviteCode[]>>('/api/admin/invite', { method: 'GET' }),
 
-  // code 为空字符串时由后端自动生成随机码
-  upsertInviteCode: (code: string, payload: InviteCodeUpsertPayload) =>
-    request<ApiResponse<InviteCode>>(
-      `/api/admin/invite/${encodeURIComponent(code)}`,
-      {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      },
-    ),
+  // code 为空字符串时由后端自动生成随机码。
+  //
+  // 注意不能拼成 `/api/admin/invite/`：Hono 的 :code 不匹配空段，
+  // 那条路径会直接 404（后端 handle 里「留空自动生成」的逻辑根本执行不到）。
+  // 留空时必须走不带路径参数的 POST /api/admin/invite。
+  upsertInviteCode: (code: string, payload: InviteCodeUpsertPayload) => {
+    const trimmed = code.trim();
+    const path = trimmed
+      ? `/api/admin/invite/${encodeURIComponent(trimmed)}`
+      : '/api/admin/invite';
+    return request<ApiResponse<InviteCode>>(path, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
 
   deleteInviteCode: (code: string) =>
     request<ApiResponse>(`/api/admin/invite/${encodeURIComponent(code)}`, {

@@ -887,3 +887,30 @@ tsc 0；vite build 通过；CI `69716e9` success。
 - 新增测试 3 个：`pricing-ssr`(25)、`channel-key-leak`(22)、`admin-field-alignment`(14)。
 - 全量 20 个测试文件，19 个通过；唯一失败的 `usage-checkout-e2e` 是历史遗留（源码 import 缺扩展名，`ERR_MODULE_NOT_FOUND`），与本次改动无关。
 - 前后端 `tsc --noEmit` 均通过。
+fix: 邀请码留空创建报 404 —— 请求根本到不了 handler
+
+主人截图：管理端「新建邀请码」弹窗，邀请码留空（页面写着「留空则自动生成」），
+点创建 → 红框「请求的资源不存在」。
+
+根因不在 handler。invite_api.ts 里那句
+`rawCode.trim() ? ... : generateInviteCode()` 一直是对的，
+但**请求从来到不了它**：
+
+- 前端把空字符串拼进路径 → POST /api/admin/invite/（尾随斜杠）
+- Hono 的 :code 不匹配空段 → 404
+- 于是「自动生成」这段代码写了、也一直存在，却永远执行不到
+
+实测确认（node + hono 直接跑）：
+  /api/admin/invite/   -> 404
+  /api/admin/invite    -> 404
+  /api/admin/invite/ABC-> 200
+
+修法：
+- src/admin/index.ts 新增 POST /api/admin/invite（无参），排在 :code 之前
+- invite_api.ts 的 params.code 改为 optional（必填会在 chanfana 校验层 400）
+- client.ts 的 upsertInviteCode：code 留空走无参路径，不再拼尾随斜杠
+
+新增 tests/invite-create-empty-code.test.mjs（15 项）：
+用真实 Hono 路由做匹配验证，而不是 grep 源码——
+grep「代码里有 generateInviteCode」会让这个 bug 照样通过。
+反向自检：退回旧写法后 3 条立刻变红。

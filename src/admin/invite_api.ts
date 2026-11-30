@@ -90,7 +90,9 @@ export class InviteUpsertEndpoint extends OpenAPIRoute {
         summary: "Create or update an invite code",
         request: {
             params: z.object({
-                code: z.string().describe("Invite code"),
+                // 可选：创建时不带 code（POST /api/admin/invite）由后端自动生成。
+                // 必填会导致无参数路由在 chanfana 校验层就 400。
+                code: z.string().optional().describe("Invite code"),
             }),
             body: {
                 content: {
@@ -200,7 +202,9 @@ export class InviteDeleteEndpoint extends OpenAPIRoute {
         summary: "Delete an invite code",
         request: {
             params: z.object({
-                code: z.string().describe("Invite code"),
+                // 可选：创建时不带 code（POST /api/admin/invite）由后端自动生成。
+                // 必填会导致无参数路由在 chanfana 校验层就 400。
+                code: z.string().optional().describe("Invite code"),
             }),
         },
         responses: {

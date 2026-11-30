@@ -59,6 +59,12 @@ type MyInviteRow = {
     created_at: string;
 };
 
+type InviteTotalsRow = {
+    inviter_total: number | null;
+    invitee_total: number | null;
+    total_count: number | null;
+};
+
 type InviteRecordRow = {
     invitee_email: string;
     reward_inviter: number | null;
@@ -73,7 +79,7 @@ export const getMyInvite = async (c: Context<HonoCustomType>) => {
         return fail(c, "未登录或会话已过期", 401);
     }
 
-    const [rules, codeRow, recordResult] = await Promise.all([
+    const [rules, codeRow, recordResult, recordTotals] = await Promise.all([
         // 规则要给用户看，所以每次读最新的（管理员改了立刻生效）
         getInviteRewardConfig(c),
 
@@ -82,6 +88,7 @@ export const getMyInvite = async (c: Context<HonoCustomType>) => {
              FROM invite_code WHERE owner_user_id = ?`
         ).bind(currentUser.id).first<MyInviteRow>(),
 
+        // 列表只给最近 200 条明细（前端也就展示这么多）
         c.env.DB.prepare(
             `SELECT invitee_email, reward_inviter, reward_invitee, created_at
              FROM invite_record
@@ -89,6 +96,17 @@ export const getMyInvite = async (c: Context<HonoCustomType>) => {
              ORDER BY created_at DESC
              LIMIT 200`
         ).bind(currentUser.id).all<InviteRecordRow>(),
+
+        // 额度统计走全量 SUM，绝不能用上面那份被 LIMIT 200 截断的结果：
+        // 邀请超过 200 人后 usedRaw 会偏小，剩余额度虚高，用户会以为还能发。
+        c.env.DB.prepare(
+            `SELECT
+                COALESCE(SUM(reward_inviter), 0) AS inviter_total,
+                COALESCE(SUM(reward_invitee), 0) AS invitee_total,
+                COUNT(*) AS total_count
+             FROM invite_record
+             WHERE inviter_user_id = ?`
+        ).bind(currentUser.id).first<InviteTotalsRow>(),
     ]);
 
     const invited = (recordResult.results || []).map((row) => ({
@@ -102,12 +120,10 @@ export const getMyInvite = async (c: Context<HonoCustomType>) => {
 
     // 已发出的总额度 = 邀请者返利 + 被邀请人赠送。
     // 和注册时的校验口径保持一致，否则用户看到的「剩余」会和实际能用对不上。
-    // 注意：这里用全部记录求和，不受上面 invited 的 LIMIT 200 影响。
-    const inviteeTotalRaw = (recordResult.results || []).reduce(
-        (sum, row) => sum + Math.max(0, Math.round(Number(row.reward_invitee) || 0)),
-        0
-    );
-    const usedRaw = totalRewardRaw + inviteeTotalRaw;
+    // 数据来自全量 SUM 查询（recordTotals），不是被 LIMIT 200 截断的明细。
+    const inviterTotalRaw = Math.max(0, Math.round(Number(recordTotals?.inviter_total) || 0));
+    const inviteeTotalRaw = Math.max(0, Math.round(Number(recordTotals?.invitee_total) || 0));
+    const usedRaw = inviterTotalRaw + inviteeTotalRaw;
     const capRaw = rules.capRaw;
     const remainingRaw = capRaw > 0 ? Math.max(0, capRaw - usedRaw) : null;
 
@@ -234,9 +250,10 @@ export const updateMyInvite = async (c: Context<HonoCustomType>) => {
 
     const body = await c.req.json<CreateInviteBody>().catch(() => ({} as CreateInviteBody));
 
+    // 一并取出 used_count：下面校验 max_uses 不能低于已用次数
     const existing = await c.env.DB.prepare(
-        `SELECT code FROM invite_code WHERE owner_user_id = ?`
-    ).bind(currentUser.id).first<{ code: string }>();
+        `SELECT code, used_count FROM invite_code WHERE owner_user_id = ?`
+    ).bind(currentUser.id).first<{ code: string; used_count: number | null }>();
 
     if (!existing?.code) {
         return fail(c, "你还没有邀请码", 404);
@@ -250,6 +267,15 @@ export const updateMyInvite = async (c: Context<HonoCustomType>) => {
         if (!Number.isInteger(parsed) || parsed < 1 || parsed > MAX_USES_LIMIT) {
             return fail(c, `可用次数需在 1 到 ${MAX_USES_LIMIT} 之间`, 400);
         }
+
+        // 不能把可用次数调到比「已用次数」还小：
+        // 那样码会立刻变成已用尽（静默失效），用户却以为自己只是收紧了一下。
+        // 页面文案写的是「只能调大不能调小到已用以下」，后端必须真的拦住。
+        const usedCount = Math.max(0, Math.trunc(Number(existing.used_count) || 0));
+        if (parsed < usedCount) {
+            return fail(c, `可用次数不能小于已使用的 ${usedCount} 次`, 400);
+        }
+
         assignments.push("max_uses = ?");
         params.push(parsed);
     }

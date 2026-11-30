@@ -66,6 +66,78 @@ type BuildPricingRowsOptions = {
   sortConfiguredFirst?: boolean;
 };
 
+// 四个价格字段的元数据。抽到模块级是为了可测：测试要能拿到这份清单，
+// 并把它交给 PricingFieldsGrid 真渲染一遍，确认「缓存写入 / 缓存读取」确实出现在 HTML 里。
+// 只做源码 grep 断言（"代码里有 cacheWrite 字符串"）证明不了用户看得见——
+// 字符串可能落在人到不了的分支里，前两轮 bug 就是这么漏过去的。
+type PricingFieldMeta = {
+  key: PricingField;
+  label: string;
+  placeholder: string;
+};
+
+export const buildFieldMeta = (t: (key: string) => string): PricingFieldMeta[] => [
+  { key: "input", label: t("pricing.fieldInput"), placeholder: "0.000000" },
+  { key: "output", label: t("pricing.fieldOutput"), placeholder: "0.000000" },
+  { key: "cacheWrite", label: t("pricing.fieldCacheWrite"), placeholder: "0.000000" },
+  { key: "cacheRead", label: t("pricing.fieldCacheRead"), placeholder: "0.000000" },
+];
+
+type PricingFieldsGridProps = {
+  card: Pick<PricingRow, "model" | "input" | "output" | "cacheWrite" | "cacheRead">;
+  fieldMeta: PricingFieldMeta[];
+  variant: "mobile" | "desktop";
+  onFieldChange?: (model: string, field: PricingField, nextValue: string) => void;
+};
+
+// 纯展示组件：不读 store、不发请求、不跑 effect，因此可以被 react-dom/server 真渲染，
+// 测试据此断言用户能看见的输入框数量与标签。
+export function PricingFieldsGrid({ card, fieldMeta, variant, onFieldChange }: PricingFieldsGridProps) {
+  const handleChange = (field: PricingField, nextValue: string) => {
+    onFieldChange?.(card.model, field, nextValue);
+  };
+
+  if (variant === "mobile") {
+    return (
+      <div className="grid grid-cols-2 gap-2 rounded-lg bg-background/60 px-3 py-2 sm:grid-cols-4">
+        {fieldMeta.map((field) => (
+          <label key={field.key} className="flex flex-col gap-0.5 min-w-0">
+            <span className="text-xs font-medium text-muted-foreground">{field.label}</span>
+            <Input
+              type="number"
+              min="0"
+              step={PRICING_INPUT_STEP}
+              value={card[field.key]}
+              onChange={(event) => handleChange(field.key, event.target.value)}
+              placeholder={field.placeholder}
+              className="h-7 border-0 bg-transparent px-2 font-mono text-sm"
+            />
+          </label>
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <div className="grid w-72 flex-shrink-0 grid-cols-2 gap-x-3 gap-y-1">
+      {fieldMeta.map((field) => (
+        <label key={field.key} className="flex items-center gap-1 min-w-0">
+          <span className="flex-shrink-0 text-xs font-medium text-muted-foreground">{field.label}</span>
+          <Input
+            type="number"
+            min="0"
+            step={PRICING_INPUT_STEP}
+            value={card[field.key]}
+            onChange={(event) => handleChange(field.key, event.target.value)}
+            placeholder={field.placeholder}
+            className="h-7 border-0 bg-background/60 px-2 font-mono text-sm"
+          />
+        </label>
+      ))}
+    </div>
+  );
+}
+
 const normalizePricingNumber = (value: unknown, fallback = 0): number => {
   const parsed =
     typeof value === "number" && Number.isFinite(value)
@@ -476,16 +548,7 @@ export function Pricing() {
   const lastSavedSignatureRef = useRef(JSON.stringify({}));
   const skipNextPricingSyncRef = useRef(false);
 
-  const FIELD_META: Array<{
-    key: PricingField;
-    label: string;
-    placeholder: string;
-  }> = [
-    { key: "input", label: t('pricing.fieldInput'), placeholder: "0.000000" },
-    { key: "output", label: t('pricing.fieldOutput'), placeholder: "0.000000" },
-    { key: "cacheWrite", label: t('pricing.fieldCacheWrite'), placeholder: "0.000000" },
-    { key: "cacheRead", label: t('pricing.fieldCacheRead'), placeholder: "0.000000" },
-  ];
+  const FIELD_META = useMemo(() => buildFieldMeta(t), [t]);
 
   const BILLING_MODE_OPTIONS = useMemo<Array<{
     value: PricingBillingMode;
@@ -1000,22 +1063,12 @@ export function Pricing() {
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2 rounded-lg bg-background/60 px-3 py-2 sm:grid-cols-4">
-                        {FIELD_META.map((field) => (
-                          <label key={field.key} className="flex flex-col gap-0.5 min-w-0">
-                            <span className="text-xs font-medium text-muted-foreground">{field.label}</span>
-                            <Input
-                              type="number"
-                              min="0"
-                              step={PRICING_INPUT_STEP}
-                              value={card[field.key]}
-                              onChange={(event) => updateRow(card.model, field.key, event.target.value)}
-                              placeholder={field.placeholder}
-                              className="h-7 border-0 bg-transparent px-2 font-mono text-sm"
-                            />
-                          </label>
-                        ))}
-                      </div>
+                      <PricingFieldsGrid
+                        card={card}
+                        fieldMeta={FIELD_META}
+                        variant="mobile"
+                        onFieldChange={updateRow}
+                      />
 
                       {card.legacyRequest > 0 && (
                         <p className="text-[11px] leading-5 text-muted-foreground">
@@ -1071,22 +1124,12 @@ export function Pricing() {
                       </div>
 
                       {/* 4 个价格字段：桌面端用两行网格，避免横排挤出屏幕 */}
-                      <div className="grid w-72 flex-shrink-0 grid-cols-2 gap-x-3 gap-y-1">
-                        {FIELD_META.map((field) => (
-                          <label key={field.key} className="flex items-center gap-1 min-w-0">
-                            <span className="flex-shrink-0 text-xs font-medium text-muted-foreground">{field.label}</span>
-                            <Input
-                              type="number"
-                              min="0"
-                              step={PRICING_INPUT_STEP}
-                              value={card[field.key]}
-                              onChange={(event) => updateRow(card.model, field.key, event.target.value)}
-                              placeholder={field.placeholder}
-                              className="h-7 border-0 bg-background/60 px-2 font-mono text-sm"
-                            />
-                          </label>
-                        ))}
-                      </div>
+                      <PricingFieldsGrid
+                        card={card}
+                        fieldMeta={FIELD_META}
+                        variant="desktop"
+                        onFieldChange={updateRow}
+                      />
 
                     </div>
 

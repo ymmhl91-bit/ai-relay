@@ -201,6 +201,10 @@ export class ChannelUpsertEndpoint extends OpenAPIRoute {
                                 input: z.number().optional().describe('Input price: per 1M tokens in volume mode, fixed per success in request mode'),
                                 output: z.number().optional().describe('Output price: per 1M tokens in volume mode, fixed per success in request mode'),
                                 cache: z.number().optional().describe('Cache price: per 1M cached tokens in volume mode, fixed when cache is used in request mode'),
+                                // 缓存拆双价：上游只给一个 cached_tokens，但读价常是写价的 1/10~1/100。
+                                // 少了这两个键，管理员手写 model_pricing 里的 cache_write 会被 zod 静默 strip 掉。
+                                cache_write: z.number().optional().describe('Cache write price: per 1M tokens written to cache'),
+                                cache_read: z.number().optional().describe('Cache read price: per 1M tokens read from cache'),
                                 request: z.number().optional().describe('Legacy fixed request price, kept for backward compatibility'),
                             })).optional().describe('Custom model pricing for this channel'),
                         }),

@@ -10,7 +10,7 @@ export interface AdminUser {
     quotaTotal: number;
     quotaUsed: number;
     quotaRemaining: number;
-    keyCount: number;
+    tokenCount: number;
     requestCount: number;
     promptTokens: number;
     completionTokens: number;

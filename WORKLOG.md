@@ -831,3 +831,59 @@ tsc 0；vite build 通过；CI `69716e9` success。
 
 下回碰到“页面上应该有 X”的需求，第一步就是去读那个页面的组件，
 而不是去改后端接口。
+---
+
+## 2026-11-30 下午 · 全链路前端自测：四个子代理查出来的东西
+
+主人要求「开子代理做一次用户侧与管理员侧的全链路前端自测」。我派了 4 个只读子代理分队扫，自己同时补一条真渲染的测试。结果比预想的严重，**其中一条直接踩了主人早先定死的红线**。
+
+### 一、红线被破了：渠道标识从三个口子漏出去
+
+契约 `STAGE3_CONTRACT.md:143` 原话：「**`channel_keys` 绝不能出现在任何响应里 —— 用户拿到渠道 key 就能绕过计费**」。
+
+我逐条去源码里核过，三个口子都是真的：
+
+| # | 位置 | 漏了什么 | 严重度 |
+|---|---|---|---|
+| 1 | `src/user/token_api.ts` 创建 Key 的返回体 | 直接带 `channelKeys` 数组，**每次创建必现**，浏览器网络面板可读 | 高 |
+| 2 | `src/user/token_api.ts` `fetchChannelDisplayNames` | 管理员没给渠道起名时，回落成 `row.key`（渠道标识本身） | 中 |
+| 3 | `src/user/models_api.ts` `channelName` / `buildTag` | 同样回落 `row.key`；`tag` 更是从 key 里切 `-` 后半段（`codex-pro-kitool` → `kitool`），仍是标识的一部分 | 中 |
+
+第 1 条最不能留：它不需要任何前置条件，每次创建 Key 都会把渠道标识送到前端。而前端**根本没读这个字段**（`CreatedUserToken` 里声明的是 `channelNames`，连名字都对不上），所以删掉它零风险。
+
+修法：① 创建响应删掉 `channelKeys`；②③ 未命名时用中性占位 `未命名供应商`，`tag` 改用 `channelRef` 的不可逆短摘要（保留「能区分不同渠道」的用处，但拿不到标识）。
+
+顺手还修了一处同类问题：前端 `CreatedUserToken` 类型里声明了 `channelNames`，但后端创建响应从来没有这个字段——**又是一个「类型里写着、运行时永远 undefined」**。
+
+### 二、管理端两处「后端给了、前端读不到」
+
+| 位置 | 问题 | 为什么难发现 |
+|---|---|---|
+| `Users.tsx:145` | 读 `user.keyCount`，后端返回的是 `tokenCount`（`user_admin_api.ts:54/164`） | 该列**永远空白**，不报错、不 500 |
+| `channel_api.ts` `model_pricing` schema | zod 子对象只有 `cache`，没有 `cache_write`/`cache_read` | 手写提交会被**静默 strip**，不报错 |
+
+第二条正是上一次「定价页缺字段」事故的渠道版残留——我上次只修了全局定价 `pricing_api`，漏了渠道级 `channel_api`。同一个坑在不同文件里各埋一次，修一处不算完。
+
+### 三、我自己的测试也翻过车，记下来
+
+`pricing-ssr.test.mjs` 想用 `react-dom/server` 真渲染定价页，踩了四个坑才成：
+
+1. 产物放 `/tmp` → Node 从 `/tmp` 解析不到 react。**必须落在 frontend 目录内**。
+2. esm 产物里残留 `require("react")`（依赖链有 CJS 包 `use-sync-external-store`）→ 改 cjs。
+3. `.mjs` 后缀强制 ESM 解析，报 `module is not defined` → 产物改 `.cjs`，用 `createRequire` 加载。
+4. `localStorage is not defined`：i18n 的 `detectLanguage()` 在**模块顶层**执行，读 `localStorage` 与 `navigator.language`。环境里没有 jsdom，我写了最小垫片。
+
+更关键的一步：**渲染整页 `<Pricing />` 永远证明不了「用户能看见缓存框」**——`pricingRows` 是在 `useEffect` 里赋值的，而 SSR 不执行 effect，渲染出来必然是空表。我把四个价格字段抽成纯展示组件 `PricingFieldsGrid` 才让这条测试有意义。**如果没抽，这条测试会稳定地「通过」，但它什么都没验。**
+
+### 四、两道反向自检，第二道抓出了我自己的漏洞
+
+- `pricing-ssr`：把 `FIELD_META` 砍回两项（模拟旧代码），立刻 11 条红。
+- `channel-key-leak`：第一次写时漏了 `|| row.key` 这种回落形态，注入后测试照样绿。补上 `/ \|\| \s*row\.key \b /` 才抓到。
+
+教训跟上一轮一样：**测试通过不等于测到了。把错的东西塞回去，测试必须立刻红，否则这条测试就是在装样子。**
+
+### 五、统计
+
+- 新增测试 3 个：`pricing-ssr`(25)、`channel-key-leak`(22)、`admin-field-alignment`(14)。
+- 全量 20 个测试文件，19 个通过；唯一失败的 `usage-checkout-e2e` 是历史遗留（源码 import 缺扩展名，`ERR_MODULE_NOT_FOUND`），与本次改动无关。
+- 前后端 `tsc --noEmit` 均通过。

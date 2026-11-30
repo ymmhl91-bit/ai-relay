@@ -48,12 +48,15 @@ export interface UserToken {
 }
 
 // 创建 Key 的返回（key 是完整的，仅此一次）
+// 注意：这里**不能**有 channelNames / channelKeys。
+// 后端创建响应只回 id/key/name/totalQuota/modelWhitelist/限额/有效期；
+// 声明了却拿不到，会让「创建后展示供应商名」这类需求在类型层面假装可行，
+// 实际运行时永远是 undefined——与 Users 页 keyCount 是同一类坑。
 export interface CreatedUserToken {
     id: number;
     key: string;
     name: string;
     totalQuota: number;
-    channelNames?: string[];
     modelWhitelist?: string[];
     limit5h?: number | null;
     limit1d?: number | null;

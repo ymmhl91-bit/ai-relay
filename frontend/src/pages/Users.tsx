@@ -142,7 +142,7 @@ export function Users() {
                                         <TableCell>{user.quotaTotal === -1 ? "无限" : formatQuota(user.quotaTotal)}</TableCell>
                                         <TableCell>{formatQuota(user.quotaUsed)}</TableCell>
                                         <TableCell>{user.requestCount.toLocaleString("zh-CN")}</TableCell>
-                                        <TableCell>{user.keyCount}</TableCell>
+                                        <TableCell>{user.tokenCount}</TableCell>
                                         <TableCell><Badge variant={user.status === "active" ? "success" : "secondary"}>{user.status === "active" ? "正常" : "已停用"}</Badge></TableCell>
                                         <TableCell className="whitespace-nowrap text-sm text-muted-foreground">{user.lastActiveAt || "从未活跃"}</TableCell>
                                         <TableCell className="text-right whitespace-nowrap">

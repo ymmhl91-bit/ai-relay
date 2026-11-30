@@ -256,6 +256,9 @@ const fetchChannelModelNames = async (
 };
 
 // 渠道展示名：只给名字，绝不带 api_key / endpoint
+// 未命名渠道的占位文案：绝不能回落成渠道 key 本身（红线：channel_keys 不外传）
+const UNNAMED_CHANNEL_LABEL = "未命名供应商";
+
 const fetchChannelDisplayNames = async (
     c: Context<HonoCustomType>,
     channelKeys: string[]
@@ -269,15 +272,17 @@ const fetchChannelDisplayNames = async (
         `SELECT key, value FROM channel_config WHERE key IN (${placeholders})`
     ).bind(...channelKeys).all<Pick<ChannelConfigRow, "key" | "value">>();
 
+    // 注意：这里**不能**在未配 name 时回落到 row.key。
+    // 渠道标识属敏感信息（拿到就能绕过计费），而响应字段 channelNames 会直接进浏览器。
+    // 管理员没给渠道起名时，用中性文案占位即可，不影响用户辨认「这是哪个供应商」。
     const names: Record<string, string> = {};
     for (const row of result.results || []) {
         try {
             const config = JSON.parse(row.value) as ChannelConfig;
-            names[row.key] = typeof config?.name === "string" && config.name.trim()
-                ? config.name.trim()
-                : row.key;
+            const displayName = typeof config?.name === "string" ? config.name.trim() : "";
+            names[row.key] = displayName || UNNAMED_CHANNEL_LABEL;
         } catch {
-            names[row.key] = row.key;
+            names[row.key] = UNNAMED_CHANNEL_LABEL;
         }
     }
 
@@ -567,6 +572,10 @@ export const createMyToken = async (c: Context<HonoCustomType>) => {
     }
 
     // 唯一一次返回完整 key；id 供后续删除定位
+    //
+    // 红线：channel_keys 绝不能出现在任何响应里（STAGE3_CONTRACT.md:143）。
+    // 这里曾经把 channelKeys 原样回给前端，等于每次创建 Key 都把渠道标识送到
+    // 网络面板里——用户拿到渠道 key 就能绕过计费。前端本来也不读这个字段，直接删掉。
     return c.json({
         success: true,
         data: {
@@ -574,7 +583,6 @@ export const createMyToken = async (c: Context<HonoCustomType>) => {
             key,
             name,
             totalQuota,
-            channelKeys,
             modelWhitelist: tokenData.model_whitelist || [],
             limit5h: tokenData.limit_5h ?? null,
             limit1d: tokenData.limit_1d ?? null,

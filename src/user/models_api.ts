@@ -81,12 +81,16 @@ type ChannelItem = {
 
 // 渠道短标签：取 key 最后一个连字符之后的部分（codex pro-kitool → kitool），
 // 没有连字符就用渠道名
-const buildTag = (channelKey: string, channelName: string): string => {
-    const dashIndex = channelKey.lastIndexOf("-");
-    if (dashIndex < 0 || dashIndex === channelKey.length - 1) {
+// 未命名渠道的占位文案：绝不回落成渠道 key（红线：channel_keys 不外传）
+const UNNAMED_CHANNEL_LABEL = "未命名供应商";
+
+// 徽标文案：优先用管理员起的名字；没起名时用 channelRef 的短摘要。
+// 绝不能从渠道 key 里切后缀——`codex-pro-kitool` 切出来的 `kitool` 仍是渠道标识的一部分。
+const buildTag = (channelRef: string, channelName: string, hasCustomName: boolean): string => {
+    if (hasCustomName) {
         return channelName;
     }
-    return channelKey.slice(dashIndex + 1);
+    return channelRef.slice(0, 6).toUpperCase();
 };
 
 // GET /api/user/models
@@ -192,13 +196,18 @@ export const listPublicModels = async (c: Context<HonoCustomType>) => {
         const minInputPrice = inputPrices.length > 0 ? Math.min(...inputPrices) : null;
 
         const providerInfo = resolveProvider(config.type);
+        const displayName = typeof config.name === "string" ? config.name.trim() : "";
+        const channelName = displayName || UNNAMED_CHANNEL_LABEL;
+        const channelRef = await buildChannelRef(row.key);
         const channelItem: ChannelItem = {
             // 不传渠道标识本身，只传不可逆短摘要（见 channel-ref.ts 的说明）
-            channelRef: await buildChannelRef(row.key),
-            channelName: config.name || row.key,
+            channelRef,
+            // 未配 name 时用中性占位，**不回落成 row.key**：
+            // 渠道标识泄露等于把绕过计费的钥匙递出去（STAGE3_CONTRACT.md:143）
+            channelName,
             // type 用于前端显示图标，不是敏感信息
             channelType: typeof config.type === "string" ? config.type : "unknown",
-            tag: buildTag(row.key, config.name || row.key),
+            tag: buildTag(channelRef, channelName, Boolean(displayName)),
             modelCount: models.length,
             minInputPrice,
             models,

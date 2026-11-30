@@ -386,6 +386,7 @@ function InviteRewardCard() {
 
     const [newUserYuan, setNewUserYuan] = useState("");
     const [inviterYuan, setInviterYuan] = useState("");
+    const [capYuan, setCapYuan] = useState("");
 
     const rewardQuery = useQuery({
         queryKey: ["admin-invite-rewards"],
@@ -402,6 +403,7 @@ function InviteRewardCard() {
     if (rewards && !seeded) {
         setNewUserYuan(String(rewards.newUserRewardYuan));
         setInviterYuan(String(rewards.inviterRewardYuan));
+        setCapYuan(String(rewards.capYuan));
         setSeeded(true);
     }
 
@@ -409,13 +411,24 @@ function InviteRewardCard() {
         mutationFn: async () => {
             const newUser = Number(newUserYuan);
             const inviter = Number(inviterYuan);
+            const cap = capYuan.trim() === "" ? 0 : Number(capYuan);
             if (!Number.isFinite(newUser) || newUser < 0) {
                 throw new Error("被邀请人奖励必须是非负数");
             }
             if (!Number.isFinite(inviter) || inviter < 0) {
                 throw new Error("邀请者奖励必须是非负数");
             }
-            const response = await apiClient.updateInviteRewards(newUser, inviter);
+            if (!Number.isFinite(cap) || cap < 0) {
+                throw new Error("累计上限必须是非负数（0 表示不限制）");
+            }
+            // 前端先挡一次：单次发放超过上限时，任何注册都会被拒。
+            // 后端也会校验，这里只是让错误更早出现。
+            if (cap > 0 && newUser + inviter > cap) {
+                throw new Error(
+                    `单次发放合计 ${newUser + inviter} 元超过上限 ${cap} 元，这样任何注册都会被拒`
+                );
+            }
+            const response = await apiClient.updateInviteRewards(newUser, inviter, cap);
             if (!response.success) {
                 throw new Error(response.message || "保存失败");
             }
@@ -439,9 +452,14 @@ function InviteRewardCard() {
                 <p className="text-xs text-muted-foreground">
                     用户用自己邀请码拉人注册时的发放金额。管理员邀请码的赠送额度在各自的码上设置，不在这里。
                 </p>
+                <p className="text-xs text-muted-foreground">
+                    累计上限按「该邀请码发出的全部额度」计算（邀请者返利 + 被邀请人赠送），
+                    不是只算邀请者那一份——只算邀请者的话，注册小号这条路一分都堵不住。
+                    0 表示不限制。
+                </p>
             </CardHeader>
             <CardContent>
-                <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto]">
+                <div className="grid gap-3 sm:grid-cols-[1fr_1fr_1fr_auto]">
                     <div className="space-y-1.5">
                         <Label htmlFor="rewardNewUser" className="text-xs">被邀请人获得（元）</Label>
                         <Input
@@ -462,6 +480,17 @@ function InviteRewardCard() {
                             step="0.01"
                             value={inviterYuan}
                             onChange={(e) => setInviterYuan(e.target.value)}
+                        />
+                    </div>
+                    <div className="space-y-1.5">
+                        <Label htmlFor="rewardCap" className="text-xs">累计上限（元，0=不限）</Label>
+                        <Input
+                            id="rewardCap"
+                            type="number"
+                            min={0}
+                            step="0.01"
+                            value={capYuan}
+                            onChange={(e) => setCapYuan(e.target.value)}
                         />
                     </div>
                     <div className="flex items-end">

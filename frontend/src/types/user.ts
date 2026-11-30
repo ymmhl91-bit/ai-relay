@@ -221,6 +221,12 @@ export interface MyInviteRules {
     inviterRewardRaw: number;
     /** 邀请一人，被邀请人到账（原始单位） */
     inviteeRewardRaw: number;
+    /** 累计可发出额度上限（原始单位），0 表示不限制 */
+    capRaw: number;
+    /** 我已经发出的总额度 = 邀请者返利 + 被邀请人赠送 */
+    usedRaw: number;
+    /** 剩余可用额度；capRaw 为 0 时为 null（表示不限） */
+    remainingRaw: number | null;
 }
 
 export interface MyInviteCode {
@@ -272,6 +278,9 @@ export interface InviteRewardConfig {
     newUserRewardYuan: number;
     inviterRewardRaw: number;
     inviterRewardYuan: number;
+    /** 累计可发出额度上限（原始单位），0 表示不限制 */
+    capRaw: number;
+    capYuan: number;
 }
 
 export interface AdminAnnouncement {

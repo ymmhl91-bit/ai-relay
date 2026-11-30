@@ -62,6 +62,7 @@ type MyInviteRow = {
 type InviteRecordRow = {
     invitee_email: string;
     reward_inviter: number | null;
+    reward_invitee: number | null;
     created_at: string;
 };
 
@@ -82,7 +83,7 @@ export const getMyInvite = async (c: Context<HonoCustomType>) => {
         ).bind(currentUser.id).first<MyInviteRow>(),
 
         c.env.DB.prepare(
-            `SELECT invitee_email, reward_inviter, created_at
+            `SELECT invitee_email, reward_inviter, reward_invitee, created_at
              FROM invite_record
              WHERE inviter_user_id = ?
              ORDER BY created_at DESC
@@ -99,12 +100,27 @@ export const getMyInvite = async (c: Context<HonoCustomType>) => {
 
     const totalRewardRaw = invited.reduce((sum, item) => sum + item.rewardRaw, 0);
 
+    // 已发出的总额度 = 邀请者返利 + 被邀请人赠送。
+    // 和注册时的校验口径保持一致，否则用户看到的「剩余」会和实际能用对不上。
+    // 注意：这里用全部记录求和，不受上面 invited 的 LIMIT 200 影响。
+    const inviteeTotalRaw = (recordResult.results || []).reduce(
+        (sum, row) => sum + Math.max(0, Math.round(Number(row.reward_invitee) || 0)),
+        0
+    );
+    const usedRaw = totalRewardRaw + inviteeTotalRaw;
+    const capRaw = rules.capRaw;
+    const remainingRaw = capRaw > 0 ? Math.max(0, capRaw - usedRaw) : null;
+
     return c.json({
         success: true,
         data: {
             rules: {
                 inviterRewardRaw: rules.inviterRewardRaw,
                 inviteeRewardRaw: rules.newUserRewardRaw,
+                // 让用户知道自己还剩多少，避免「邀请了一圈才发现超限」
+                capRaw,
+                usedRaw,
+                remainingRaw,
             },
             code: codeRow
                 ? {

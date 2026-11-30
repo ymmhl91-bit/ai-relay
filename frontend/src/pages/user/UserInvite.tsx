@@ -128,6 +128,24 @@ export function UserInvite() {
                                     金额由管理员统一设置，可能随时调整；每次注册按当时的金额结算。
                                     对方注册成功后额度立即到账，你的奖励同样即时到账。
                                 </div>
+                                {/* 上限进度：让用户提前知道自己还能邀请几个人，
+                                    而不是拉了十个人才发现被拒 */}
+                                {rules.capRaw > 0 && (
+                                    <div className="mt-2 text-[11px] leading-relaxed">
+                                        <span className="text-muted-foreground">额度使用：</span>
+                                        <span className="font-medium">
+                                            {formatQuota(rules.usedRaw)} / {formatQuota(rules.capRaw)}
+                                        </span>
+                                        <span className="text-muted-foreground">
+                                            （剩余 {formatQuota(rules.remainingRaw ?? 0)}，含对方到账部分）
+                                        </span>
+                                        {(rules.remainingRaw ?? 0) < rules.inviteeRewardRaw && (
+                                            <div className="mt-1 text-amber-600 dark:text-amber-400">
+                                                剩余额度不足一次邀请，继续邀请会被拒绝。请联系管理员调整上限。
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
                             </div>
                         </div>
                     </CardContent>

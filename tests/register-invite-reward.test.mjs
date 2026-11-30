@@ -540,6 +540,130 @@ const run = async () => {
             db.close();
         }
 
+        console.log("\n[9] 累计上限：达到上限后必须拒绝注册");
+
+        {
+            const db = new DatabaseSync(":memory:");
+            db.exec(SCHEMA);
+
+            // 被邀请人 5 元，邀请者 1.5 元，上限恰好 6.5 元 = 一次邀请
+            db.prepare("INSERT INTO settings (key, value) VALUES (?, ?)").run("invite_reward_new_user", String(5 * YUAN));
+            db.prepare("INSERT INTO settings (key, value) VALUES (?, ?)").run("invite_reward_inviter", String(1.5 * YUAN));
+            db.prepare("INSERT INTO settings (key, value) VALUES (?, ?)").run("invite_reward_cap", String(6.5 * YUAN));
+
+            seedUser(db, "inviter1", "boss@test.local", 0);
+            seedCode(db, "CAPCODE", { maxUses: 50, owner: "inviter1" });
+
+            const first = await callRegister(db, {
+                email: "kid1@test.local", password: "Password123", inviteCode: "CAPCODE",
+            });
+            check("第一个小号注册成功", first.status === 200, JSON.stringify(first.payload));
+
+            const kid1Quota = db.prepare("SELECT quota_total FROM users WHERE email = 'kid1@test.local'").get()?.quota_total;
+            check("第一个小号拿到 5 元", kid1Quota === 5 * YUAN, String(kid1Quota));
+
+            const inviterQuota1 = db.prepare("SELECT quota_total FROM users WHERE id = 'inviter1'").get()?.quota_total;
+            check("邀请者拿到 1.5 元", inviterQuota1 === 1.5 * YUAN, String(inviterQuota1));
+
+            const second = await callRegister(db, {
+                email: "kid2@test.local", password: "Password123", inviteCode: "CAPCODE",
+            });
+            check("达到上限后第二个小号被拒", second.status === 400, JSON.stringify(second.payload));
+            check(
+                "拒绝理由是额度已用完",
+                JSON.stringify(second.payload).includes("额度已用完"),
+                JSON.stringify(second.payload)
+            );
+
+            const recCount = db.prepare("SELECT COUNT(*) AS n FROM invite_record WHERE invite_code = 'CAPCODE'").get().n;
+            check("只有一条邀请记录（被拒的不入库）", recCount === 1, String(recCount));
+
+            const kid2 = db.prepare("SELECT id FROM users WHERE email = 'kid2@test.local'").get();
+            check("被拒的小号没有建出来", kid2 === undefined || kid2 === null, JSON.stringify(kid2));
+
+            db.close();
+        }
+
+        console.log("\n[10] 上限不足时：被邀请人优先，邀请者被截断");
+
+        {
+            const db = new DatabaseSync(":memory:");
+            db.exec(SCHEMA);
+
+            // 上限 6 元：不够 5 + 1.5，但够 5 + 1
+            db.prepare("INSERT INTO settings (key, value) VALUES (?, ?)").run("invite_reward_new_user", String(5 * YUAN));
+            db.prepare("INSERT INTO settings (key, value) VALUES (?, ?)").run("invite_reward_inviter", String(1.5 * YUAN));
+            db.prepare("INSERT INTO settings (key, value) VALUES (?, ?)").run("invite_reward_cap", String(6 * YUAN));
+
+            seedUser(db, "inviter2", "boss2@test.local", 0);
+            seedCode(db, "PARTCODE", { maxUses: 50, owner: "inviter2" });
+
+            const res = await callRegister(db, {
+                email: "kid3@test.local", password: "Password123", inviteCode: "PARTCODE",
+            });
+            check("注册成功（剩余够付被邀请人）", res.status === 200, JSON.stringify(res.payload));
+
+            const inviteeQuota = db.prepare("SELECT quota_total FROM users WHERE email = 'kid3@test.local'").get()?.quota_total;
+            const inviterQuota = db.prepare("SELECT quota_total FROM users WHERE id = 'inviter2'").get()?.quota_total;
+            check("被邀请人拿满 5 元", inviteeQuota === 5 * YUAN, String(inviteeQuota));
+            check("邀请者被截断为 1 元", inviterQuota === 1 * YUAN, String(inviterQuota));
+            check("合计恰好等于上限 6 元", inviteeQuota + inviterQuota === 6 * YUAN, String(inviteeQuota + inviterQuota));
+
+            // 记录里的金额必须与实发一致，否则后续统计会漂移
+            const rec = db.prepare("SELECT reward_inviter, reward_invitee FROM invite_record WHERE invite_code = 'PARTCODE'").get();
+            check("邀请记录里 reward_inviter 是截断后的 1 元", Number(rec?.reward_inviter) === 1 * YUAN, String(rec?.reward_inviter));
+            check("邀请记录里 reward_invitee 是 5 元", Number(rec?.reward_invitee) === 5 * YUAN, String(rec?.reward_invitee));
+
+            db.close();
+        }
+
+        console.log("\n[11] 管理员码不受累计上限约束");
+
+        {
+            const db = new DatabaseSync(":memory:");
+            db.exec(SCHEMA);
+
+            // 上限压到 1 元，管理员码送 50 元：如果被上限误伤，这里会失败
+            db.prepare("INSERT INTO settings (key, value) VALUES (?, ?)").run("invite_reward_cap", String(1 * YUAN));
+            seedCode(db, "ADMINCAP", { maxUses: 5, owner: null, signupBonus: 50 * YUAN });
+
+            const res = await callRegister(db, {
+                email: "admininvited@test.local", password: "Password123", inviteCode: "ADMINCAP",
+            });
+            check("管理员码在上限过小时仍能注册", res.status === 200, JSON.stringify(res.payload));
+
+            const q = db.prepare("SELECT quota_total FROM users WHERE email = 'admininvited@test.local'").get()?.quota_total;
+            check("管理员码赠送 50 元全额发放", q === 50 * YUAN, String(q));
+
+            db.close();
+        }
+
+        console.log("\n[12] 上限设为 0 表示不限制");
+
+        {
+            const db = new DatabaseSync(":memory:");
+            db.exec(SCHEMA);
+
+            db.prepare("INSERT INTO settings (key, value) VALUES (?, ?)").run("invite_reward_new_user", String(5 * YUAN));
+            db.prepare("INSERT INTO settings (key, value) VALUES (?, ?)").run("invite_reward_inviter", String(1.5 * YUAN));
+            db.prepare("INSERT INTO settings (key, value) VALUES (?, ?)").run("invite_reward_cap", "0");
+
+            seedUser(db, "inviter3", "boss3@test.local", 0);
+            seedCode(db, "NOLIMIT", { maxUses: 50, owner: "inviter3" });
+
+            const res = await callRegister(db, {
+                email: "kid4@test.local", password: "Password123", inviteCode: "NOLIMIT",
+            });
+            check("上限 0 时注册正常", res.status === 200, JSON.stringify(res.payload));
+
+            const kid4Quota = db.prepare("SELECT quota_total FROM users WHERE email = 'kid4@test.local'").get()?.quota_total;
+            const inviter3Quota = db.prepare("SELECT quota_total FROM users WHERE id = 'inviter3'").get()?.quota_total;
+            check("上限 0 时被邀请人照常拿 5 元", kid4Quota === 5 * YUAN, String(kid4Quota));
+            check("上限 0 时邀请者照常拿 1.5 元", inviter3Quota === 1.5 * YUAN, String(inviter3Quota));
+
+            db.close();
+        }
+
         console.log(`\n===== register-invite-reward: ${pass} passed, ${fail} failed =====`);
     } finally {
         rmSync(dir, { recursive: true, force: true });

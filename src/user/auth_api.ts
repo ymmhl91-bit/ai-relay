@@ -8,7 +8,7 @@ import {
     getUserSessionTokenFromRequest,
     setUserSessionCookie,
 } from "./session";
-import { getInviteRewardConfig } from "./invite_config";
+import { getInviteRewardConfig, getInviteUsage } from "./invite_config";
 
 /**
  * 用户体系 - 注册 / 登录 / 登出 / 当前用户
@@ -168,6 +168,31 @@ export const registerEndpoint = async (c: Context<HonoCustomType>) => {
             ? Math.round(invite.signup_bonus)
             : 0;
         inviterReward = 0;
+    }
+
+    // ===== 累计上限校验（INVITE_REWARD_CAP_CONTRACT.md 第 2 节）=====
+    //
+    // 只约束普通用户码。管理员码的额度本来就由管理员自己掌握，
+    // 给他的码设限是自欺欺人。
+    //
+    // 计量对象是「邀请者返利 + 被邀请人赠送」的合计，不是只算邀请者那 1.5 元。
+    // 只算邀请者的话，小号各自拿到的 5 元照发，注册小号这条路一分没堵住。
+    if (isUserInvite && rewardConfig.capRaw > 0) {
+        const usage = await getInviteUsage(c, inviteCode);
+        const remaining = rewardConfig.capRaw - usage.totalRaw;
+
+        // 连被邀请人的份额都不够：直接拒绝注册。
+        // 让他注册成功却拿不到承诺的额度，事后无法解释清楚，比拒绝更糟。
+        if (remaining < newUserQuota) {
+            return fail(c, "该邀请码的赠送额度已用完", 400);
+        }
+
+        // 剩余额度够付被邀请人，但可能不够付邀请者：截断邀请者份额。
+        // 被邀请人优先——那是注册这一刻对新人做出的承诺。
+        const inviterBudget = remaining - newUserQuota;
+        if (inviterReward > inviterBudget) {
+            inviterReward = Math.max(0, Math.floor(inviterBudget));
+        }
     }
 
     const existing = await c.env.DB.prepare(

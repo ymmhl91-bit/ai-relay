@@ -577,12 +577,14 @@ export const apiClient = {
   getInviteRewards: () =>
     request<ApiResponse<InviteRewardConfig>>('/api/admin/invite/rewards', { method: 'GET' }),
 
-  updateInviteRewards: (newUserYuan: number, inviterYuan: number) =>
+  updateInviteRewards: (newUserYuan: number, inviterYuan: number, capYuan?: number) =>
     request<ApiResponse<InviteRewardConfig>>('/api/admin/invite/rewards', {
       method: 'POST',
       body: JSON.stringify({
         new_user_reward_yuan: newUserYuan,
         inviter_reward_yuan: inviterYuan,
+        // 不传则后端保持当前值，避免把上限悄悄重置
+        ...(capYuan === undefined ? {} : { cap_yuan: capYuan }),
       }),
     }),
 

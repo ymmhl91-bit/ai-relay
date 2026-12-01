@@ -1,0 +1,284 @@
+#!/bin/bash
+# gw — AI-GATEWAY 内网穿透管理脚本
+#
+# 背景（2026-12-01 实测定稿）：
+#   1) 网关本身跑在手机应用 AI-GATEWAY 里，监听 127.0.0.1:8790，
+#      本脚本**不负责启动网关**，只负责把它暴露到公网。
+#   2) 免账号 quick tunnel 每次启动都会生成新域名，旧域名立刻失效（返回 530）。
+#      **同一个进程也可能中途换域名**——实测见过 cloudflared 重连时重新申请隧道，
+#      所以「地址」永远要以日志最后一条为准，而且必须探活确认。
+#   3) 必须用 --protocol http2。默认的 QUIC 在这个网络里会超时：
+#      实测日志 QUIC 从 00:17 跑到 01:23 后开始 "no recent network activity"，
+#      判断是 UDP 被限，换 http2 一次就连上。
+#   4) 免账号 quick tunnel 有频率限制。实测连开两次会返回
+#      "429 Tunnelstore request failed"，等约 100 秒再试即可。
+#   5) 隧道进程跑在 proot 里，手机重启 / Operit 重启后就会消失，需要重跑 start。
+#
+# 设计要点（踩过的坑）：
+#   - 日志路径按进程绑定（state 目录里记 pid + log），不要用固定文件名，
+#     否则会读到上一次遗留的日志、报出一个早已失效的旧地址。
+#   - url 输出前必须探活。日志里有地址 ≠ 那个地址现在能通。
+#
+# 用法：
+#   gw start     启动隧道，成功后打印公网地址（已探活）
+#   gw stop      停止隧道
+#   gw status    查看隧道与网关状态
+#   gw url       只打印当前可用地址（不可用则退出码 1）
+#   gw test      完整验收（401 / 错误 Key / 正确 Key / 真实对话）
+#   gw log       跟随日志
+
+set -uo pipefail
+
+GATEWAY_PORT="${GATEWAY_PORT:-8790}"
+STATE_DIR="${STATE_DIR:-/tmp/gw-state}"
+# 鉴权 Key 存放位置（不写进本脚本，避免脚本被复制走时连 Key 一起泄露）
+KEY_CACHE="${KEY_CACHE:-/tmp/ch.json}"
+# 真实对话验收用的模型：最便宜的 Seed 系，max_tokens 压到 8
+TEST_MODEL="${TEST_MODEL:-trae-cn/Doubao-Seed-2.1-Turbo}"
+
+CFD="$(command -v cloudflared || echo /usr/local/bin/cloudflared)"
+
+red()  { printf '\033[31m%s\033[0m\n' "$*"; }
+grn()  { printf '\033[32m%s\033[0m\n' "$*"; }
+ylw()  { printf '\033[33m%s\033[0m\n' "$*"; }
+dim()  { printf '\033[2m%s\033[0m\n' "$*"; }
+
+# ---------- 状态 ----------
+ensure_state() { mkdir -p "$STATE_DIR" 2>/dev/null; }
+
+state_get() { cat "$STATE_DIR/$1" 2>/dev/null; }
+state_set() { ensure_state; printf '%s' "$2" > "$STATE_DIR/$1"; }
+
+log_file()  { state_get log; }
+tunnel_pid() {
+    local pid; pid="$(state_get pid | tr -dc '0-9')"
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then echo "$pid"; return 0; fi
+    # 兜底：state 丢了也能找到真实进程
+    pid="$(pgrep -f 'cloudflared tunnel --url' 2>/dev/null | head -1)"
+    [ -n "$pid" ] && echo "$pid"
+}
+
+# 日志里最后出现的地址（同进程可能换过域名，取最后一条）
+logged_url() {
+    local lf; lf="$(log_file)"
+    [ -f "$lf" ] || return 1
+    grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "$lf" 2>/dev/null | tail -1
+}
+
+# 探活：401/200 都算隧道通（网关开了鉴权时未带 Key 就是 401）
+url_alive() {
+    local u="$1" code
+    [ -z "$u" ] && return 1
+    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$u/v1/models" 2>/dev/null)"
+    [ "$code" = "200" ] || [ "$code" = "401" ]
+}
+
+gateway_ok() {
+    local code
+    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:${GATEWAY_PORT}/v1/models" 2>/dev/null)"
+    [ "$code" = "200" ] || [ "$code" = "401" ]
+}
+
+# 当前真正可用的地址：日志最新地址探活通过才算
+current_url() {
+    local u; u="$(logged_url)" || return 1
+    url_alive "$u" || return 1
+    echo "$u"
+}
+
+# ---------- 命令 ----------
+cmd_start() {
+    local pid; pid="$(tunnel_pid)"
+    if [ -n "$pid" ]; then
+        ylw "隧道已在运行（pid=$pid）"
+        local u; u="$(current_url)"
+        if [ -n "$u" ]; then grn "$u"; else
+            ylw "日志里的地址暂时探不通，可能正在重连：gw status"
+        fi
+        return 0
+    fi
+
+    if ! gateway_ok; then
+        red "网关没在跑：http://127.0.0.1:${GATEWAY_PORT} 连不上"
+        dim "请先在手机上打开 AI-GATEWAY 应用，确认「接入设置」里服务已启动。"
+        return 1
+    fi
+    dim "网关在线，开始建立隧道…"
+
+    ensure_state
+    # 每次启动用独立的日志文件，绝不复用旧文件（否则会读到上一次的旧地址）
+    local lf="$STATE_DIR/tunnel-$(date +%Y%m%d-%H%M%S).log"
+    : > "$lf"
+
+    nohup "$CFD" tunnel --url "http://127.0.0.1:${GATEWAY_PORT}" \
+        --protocol http2 --no-autoupdate >> "$lf" 2>&1 &
+    local newpid=$!
+    state_set pid "$newpid"
+    state_set log "$lf"
+
+    local i url=""
+    for i in $(seq 1 45); do
+        sleep 1
+        if grep -qE '429|Tunnelstore request failed' "$lf" 2>/dev/null; then
+            red "被限流了（429 Tunnelstore request failed）"
+            dim "免账号 quick tunnel 有频率限制，等约 100 秒后重试：gw start"
+            kill "$newpid" 2>/dev/null; state_set pid ""
+            return 2
+        fi
+        if ! kill -0 "$newpid" 2>/dev/null; then
+            red "cloudflared 进程已退出，日志："
+            tail -15 "$lf"
+            state_set pid ""
+            return 1
+        fi
+        url="$(logged_url)"
+        if [ -n "$url" ] && grep -q 'Registered tunnel connection' "$lf" 2>/dev/null; then
+            # 探活确认真的能通，再报地址
+            if url_alive "$url"; then
+                grn "$url"
+                local loc; loc="$(grep -oE 'location=[a-z0-9]+' "$lf" | tail -1 | cut -d= -f2)"
+                dim "节点 ${loc:-?} · pid=$newpid · 日志 $lf"
+                return 0
+            fi
+            ylw "已注册但探活未通过，继续等…"
+        fi
+    done
+
+    url="$(logged_url)"
+    if [ -n "$url" ]; then
+        ylw "拿到地址但探活没通过：$url"
+        dim "再看几秒：gw status"
+        return 3
+    fi
+    red "45 秒内没拿到可用地址，日志："
+    tail -20 "$lf"
+    return 1
+}
+
+cmd_stop() {
+    local pid; pid="$(tunnel_pid)"
+    if [ -z "$pid" ]; then
+        ylw "隧道没在运行"
+        state_set pid ""
+        return 0
+    fi
+    kill "$pid" 2>/dev/null
+    local i
+    for i in $(seq 1 10); do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 0.5
+    done
+    if kill -0 "$pid" 2>/dev/null; then
+        kill -9 "$pid" 2>/dev/null
+        ylw "强制结束了 pid=$pid"
+    else
+        grn "已停止（pid=$pid）"
+    fi
+    state_set pid ""
+}
+
+cmd_status() {
+    local pid; pid="$(tunnel_pid)"
+    if [ -z "$pid" ]; then
+        ylw "隧道：未运行"
+    else
+        grn "隧道：运行中（pid=$pid）"
+        local lf; lf="$(log_file)"
+        [ -n "$lf" ] && dim "日志：$lf"
+        local u; u="$(logged_url)"
+        if [ -z "$u" ]; then
+            ylw "地址：还没生成"
+        else
+            if url_alive "$u"; then
+                echo "地址：$u"
+                grn "      ↑ 探活通过"
+            else
+                echo "地址：$u"
+                red "      ↑ 探活失败（530/超时），这个地址已经不可用"
+                dim "      同进程可能换了域名，看 gw log 或重启：gw stop && gw start"
+            fi
+            local loc; loc="$(grep -oE 'location=[a-z0-9]+' "$lf" 2>/dev/null | tail -1 | cut -d= -f2)"
+            [ -n "$loc" ] && dim "节点：$loc"
+        fi
+    fi
+    echo
+    if gateway_ok; then
+        grn "网关：在线（127.0.0.1:${GATEWAY_PORT}）"
+    else
+        red "网关：连不上（127.0.0.1:${GATEWAY_PORT}）"
+    fi
+}
+
+cmd_url() {
+    local pid; pid="$(tunnel_pid)"
+    [ -z "$pid" ] && { red "隧道没在运行"; return 1; }
+    local u; u="$(current_url)"
+    [ -z "$u" ] && { red "没有可用地址（可能正在重连或已换域名）"; return 1; }
+    echo "$u"
+}
+
+cmd_test() {
+    local u; u="$(cmd_url)" || return 1
+    local key=""
+    if [ -f "$KEY_CACHE" ]; then
+        key="$(grep -oE 'sk-gw-[A-Za-z0-9_-]+' "$KEY_CACHE" 2>/dev/null | head -1)"
+    fi
+
+    echo "目标：$u"
+    echo
+
+    local c1; c1="$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$u/v1/models")"
+    [ "$c1" = "401" ] && grn "PASS  不带 Key → 401（鉴权生效）" \
+                      || red "FAIL  不带 Key → $c1（应为 401，鉴权可能没开！）"
+
+    local c2; c2="$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$u/v1/models" -H 'Authorization: Bearer sk-wrong-key')"
+    [ "$c2" = "401" ] && grn "PASS  错误 Key → 401" || red "FAIL  错误 Key → $c2"
+
+    if [ -z "$key" ]; then
+        ylw "SKIP  没找到网关 Key（$KEY_CACHE 里没有 sk-gw-），跳过带 Key 的验证"
+        dim "  从 AI-GATEWAY 应用「接入设置」复制后写入：echo 'sk-gw-...' > $KEY_CACHE"
+        return 0
+    fi
+
+    local c3; c3="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$u/v1/models" -H "Authorization: Bearer $key")"
+    [ "$c3" = "200" ] && grn "PASS  正确 Key → 200（模型列表可读）" || red "FAIL  正确 Key → $c3"
+
+    local resp; resp="$(curl -s --max-time 45 "$u/v1/chat/completions" \
+        -H "Authorization: Bearer $key" -H 'Content-Type: application/json' \
+        -d "{\"model\":\"$TEST_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"回复一个字：好\"}],\"max_tokens\":8}" 2>/dev/null)"
+    if echo "$resp" | grep -q '"choices"'; then
+        grn "PASS  真实对话 → 200（$TEST_MODEL）"
+    else
+        red "FAIL  真实对话失败："
+        echo "$resp" | head -c 300
+    fi
+}
+
+cmd_log() {
+    local lf; lf="$(log_file)"
+    [ -n "$lf" ] && [ -f "$lf" ] || { red "还没有日志（先 gw start）"; return 1; }
+    tail -f "$lf"
+}
+
+case "${1:-}" in
+    start)  cmd_start ;;
+    stop)   cmd_stop ;;
+    status) cmd_status ;;
+    url)    cmd_url ;;
+    test)   cmd_test ;;
+    log)    cmd_log ;;
+    *)
+        echo "gw — AI-GATEWAY 内网穿透管理"
+        echo
+        echo "  gw start     启动隧道，成功后打印公网地址（已探活）"
+        echo "  gw stop      停止隧道"
+        echo "  gw status    查看隧道与网关状态"
+        echo "  gw url       只打印当前可用地址"
+        echo "  gw test      完整验收（401 / 错误 Key / 正确 Key / 真实对话）"
+        echo "  gw log       跟随日志"
+        echo
+        echo "注意：免账号 quick tunnel 每次启动换新地址，旧地址立刻失效（530）。"
+        echo "     同一进程也可能中途换域名，所以 gw 每次都探活确认。"
+        echo "     手机或 Operit 重启后隧道会消失，需要重新 gw start。"
+        ;;
+esac
